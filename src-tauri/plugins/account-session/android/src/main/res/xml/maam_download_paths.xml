@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<paths>
-    <files-path name="app_downloads" path="Download/" />
-    <external-files-path name="external_app_downloads" path="Download/" />
-    <external-path name="public_downloads" path="Download/" />
-    <external-path name="public_pictures_diehao" path="Pictures/Diehao/" />
-    <external-path name="public_movies_diehao" path="Movies/Diehao/" />
-</paths>
