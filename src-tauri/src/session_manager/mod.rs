@@ -1,30 +1,25 @@
-use crate::group_transport;
-use crate::group_transport::ResolvedMemberTransport;
 use crate::note_agent;
-use crate::platform::{self, current_platform_name, ProxyTestResult};
+use crate::platform::{self, current_platform_name};
 use crate::providers::{
   all_provider_infos, classify_top_level_url, is_verified_callback_origin, resolve_provider,
   NavigationDecision, ProviderId, ProviderInfo, ProviderSpec,
 };
 #[cfg(desktop)]
 use crate::site_adapters::SiteAdapterConfig;
-use crate::site_adapters::{self, SiteAdaptersSnapshot};
+use crate::site_adapters::{self};
 use crate::storage::GroupChatMessage;
 use crate::storage::GroupThreadBinding;
 #[cfg(desktop)]
 use crate::storage::DirectApprovalOption;
 use crate::storage::{
-  base_account_key, cue_role_uid_from_key, detect_conflicts, format_cue_role_uuid,
-  load_or_migrate_store, normalize_idle_reclaim_mins, normalize_max_warm_desktop_views,
-  normalize_reply_sound_preset, normalize_ui_zoom_percent, normalize_uuid, now_ms,
-  parse_cue_role_uuid, AccountKey, AccountRecord, AccountStorage, AccountsStoreFile,
-  AiNoteActionKind, AiNoteActionRecord, AiNoteActionStatus, AppSettings, AuthState,
-  CloudSyncProvider, ConflictItem, CueDirectChatRecord, CustomProviderRecord,
-  DirectApprovalRequest, DirectChatTopic, ExternalAgentKind, ExternalAgentRecord, GroupAttachment,
-  GroupChatRecord, GroupMediaAttachment, GroupMemberRole, GroupRelayTemplate,
-  GroupRelayTemplateStep, GroupReplyStatus, GroupReplyTask, GroupSharedSkill, GroupTaskCard,
-  GroupTaskCardStatus, GroupTaskKind, GroupWorkflowMode, MAX_GROUP_RELAY_HOPS, MessageWrites,
-  NoteRecord, PromptTemplate, ProxyPool, QuotaDetail, SubscriptionNode, TaskDeliverable,
+  base_account_key, detect_conflicts, load_or_migrate_store, normalize_idle_reclaim_mins,
+  normalize_max_warm_desktop_views, normalize_reply_sound_preset, normalize_ui_zoom_percent,
+  normalize_uuid, now_ms, AccountKey, AccountRecord, AccountStorage, AccountsStoreFile,
+  AiNoteActionKind, AiNoteActionRecord, AiNoteActionStatus, AppSettings, AuthState, ConflictItem,
+  DirectApprovalRequest, DirectChatRecord, DirectChatTopic, GroupAttachment, GroupChatRecord,
+  GroupMediaAttachment, GroupMemberRole, GroupRelayTemplate, GroupRelayTemplateStep,
+  GroupReplyStatus, GroupReplyTask, GroupSharedSkill, GroupTaskKind, GroupWorkflowMode,
+  MAX_GROUP_RELAY_HOPS, MessageWrites, NoteRecord, PromptTemplate, QuotaDetail,
 };
 #[cfg_attr(not(desktop), allow(unused_imports))]
 use serde::{Deserialize, Serialize};
@@ -39,7 +34,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
-pub const APP_TITLE: &str = "叠号";
+pub const APP_TITLE: &str = "双号台";
 const MAX_GROUP_MEMBERS: usize = 30;
 const BROWSER_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
@@ -59,43 +54,17 @@ const GROUP_MAX_CONCURRENT_WORKERS: usize = 6;
 const MAX_CONCURRENT_PREWARMS: usize = 3;
 
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum CloudAutoPushOutcome {
-  Skipped,
-  Succeeded,
-  RetryableError,
-  FatalPassphrase(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CloudAutoPushTrigger {
-  Dirty,
-  Periodic,
-  Immediate,
-}
-
-#[derive(Default)]
-pub(super) struct CloudAutoPushState {
-  last_push_at: Option<std::time::Instant>,
-  consecutive_failures: u32,
-  next_retry_at: Option<std::time::Instant>,
-  fatal_passphrase: Option<String>,
-}
-
 mod webview_scripts;
 use webview_scripts::*;
 
-mod accounts_proxy;
-mod auth_providers;
-mod bridges_im;
-mod cloud_sync;
+mod accounts;
+mod auth;
+mod local_sync;
 mod direct_chat;
-#[cfg(has_local_extensions)]
-pub(crate) use direct_chat::ResolvedBrainTarget;
 mod group_chat;
 mod group_execution;
 mod media_cache;
-mod notes_desktop_tools;
+mod notes;
 mod webview_lifecycle;
 
 #[cfg(test)]
@@ -110,7 +79,6 @@ pub struct AccountPageError {
 }
 
 #[cfg(desktop)]
-#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopWebviewRectSpec {
@@ -147,65 +115,21 @@ pub struct ManagerSnapshot {
   pub group_chats: Vec<GroupChatRecord>,
   pub history_starts: HashMap<String, usize>,
   pub active_group_id: Option<String>,
-  pub external_agents: Vec<ExternalAgentRecord>,
-  pub cue_direct_chats: Vec<CueDirectChatRecord>,
-  pub proxy_pools: Vec<ProxyPool>,
+  pub direct_chats: Vec<DirectChatRecord>,
   pub account_errors: Vec<AccountPageError>,
-  pub cue_browser_waiting_uuid: Option<String>,
-  pub hark_browser_waiting_uuid: Option<String>,
-  #[serde(default)]
-  pub dot_browser_waiting_uuid: Option<String>,
-  #[serde(default)]
-  pub dot_oauth_authorize_url: Option<String>,
-  #[serde(default)]
-  pub gemini_browser_waiting_uuid: Option<String>,
-  pub official_relay_url: Option<String>,
-  pub official_server_url: Option<String>,
   #[serde(default)]
   pub protocol_capture_enabled: bool,
-  #[serde(default)]
-  pub custom_providers: Vec<CustomProviderRecord>,
   #[serde(default)]
   pub prompt_templates: Vec<PromptTemplate>,
   #[serde(default)]
   pub notes: Vec<NoteRecord>,
   #[serde(default)]
-  pub self_hosted_sync_status: crate::self_hosted_sync::SelfHostedSyncStatus,
-  #[serde(default)]
   pub local_device_id: String,
   #[serde(default)]
   pub local_device_name: String,
-  #[serde(default)]
-  pub remote_hosts: Vec<crate::storage::RemoteHostPresence>,
-  #[serde(default)]
-  pub remote_control_sync_allowed: bool,
-  #[serde(default)]
-  pub cloud_account: crate::storage::CloudAccountSnapshot,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProxyPoolNodeTestResult {
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub node_id: Option<String>,
-  pub proxy: String,
-  pub ok: bool,
-  pub latency_ms: u64,
-  pub message: String,
-}
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountProxyHealthResult {
-  pub provider_id: ProviderId,
-  pub uuid: String,
-  pub configured: bool,
-  pub ok: bool,
-  pub latency_ms: Option<u64>,
-  pub message: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub route_label: Option<String>,
-}
 
 #[cfg(desktop)]
 #[derive(Debug, Clone, Serialize)]
@@ -233,7 +157,6 @@ struct WarmDesktopEntry {
   watcher_running: bool,
   probe_notify: Arc<tokio::sync::Notify>,
   last_used_ms: u64,
-  proxy_timeout_deadline_ms: u64,
   alive_flag: Arc<AtomicBool>,
   suspended: Arc<AtomicBool>,
 }
@@ -512,13 +435,6 @@ pub(crate) struct InnerState {
   account_page_errors: HashMap<AccountKey, String>,
   cookie_identity_hints: HashMap<AccountKey, String>,
   recent_synced_cookie_keys: HashMap<AccountKey, u64>,
-  cue_browser_waiting_uuid: Option<String>,
-  hark_browser_waiting_uuid: Option<String>,
-  dot_browser_waiting_uuid: Option<String>,
-  dot_oauth_authorize_url: Option<String>,
-  gemini_browser_waiting_uuid: Option<String>,
-  xiaodou_pending_clear: HashSet<AccountKey>,
-  xiaodou_sms_pre_cookies: HashMap<String, Vec<platform::ImportedCookieSpec>>,
   pub(crate) notice: Option<String>,
   modal_active: bool,
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -536,10 +452,10 @@ pub(crate) struct InnerState {
   #[cfg_attr(not(desktop), allow(dead_code))]
   desktop_css_zoom_y: f64,
   #[cfg(desktop)]
-  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
+  #[allow(dead_code)]
   desktop_extra_webviews: Vec<(AccountKey, f64, f64, f64, f64, Option<f64>)>,
   #[cfg(desktop)]
-  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
+  #[allow(dead_code)]
   desktop_extra_blocked: bool,
   #[cfg(desktop)]
   desktop_layout_cache: std::sync::Mutex<HashMap<String, Option<(i32, i32, u32, u32)>>>,
@@ -549,12 +465,8 @@ pub(crate) struct InnerState {
   global_shortcut_error: Option<String>,
   active_group_id: Option<String>,
   lan_sync_cancel: Option<tokio::sync::oneshot::Sender<()>>,
-  active_relay_drop: Option<crate::sync_bundle::ActiveRelayDrop>,
   pending_open_urls: HashMap<AccountKey, String>,
   protocol_capture_enabled: bool,
-  self_hosted_sync_status: crate::self_hosted_sync::SelfHostedSyncStatus,
-  pub(crate) remote_hosts: HashMap<String, crate::storage::RemoteHostPresence>,
-  last_direct_stream_push_ms: HashMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -601,106 +513,13 @@ pub struct ScanQrResult {
   pub cancelled: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XiaodouQrStartResult {
-  pub token: String,
-  pub qr_data_url: String,
-  pub expire_time: i64,
-}
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XiaodouQrPollResult {
-  pub status: String,
-  pub message: Option<String>,
-  pub snapshot: Option<ManagerSnapshot>,
-}
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XiaodouSmsSendResponse {
-  pub retry_after_secs: u64,
-  pub message: String,
-}
 
-#[cfg(any(desktop, target_os = "android"))]
-type CueLoginWaiter = tokio::sync::oneshot::Sender<Result<ManagerSnapshot, String>>;
 
-#[cfg(any(desktop, target_os = "android"))]
-struct PendingCueLogin {
-  uuid: String,
-  expires_at: std::time::Instant,
-  waiter: CueLoginWaiter,
-}
 
-#[cfg(any(desktop, target_os = "android"))]
-#[derive(Default)]
-struct PendingCueLoginState {
-  nonces: HashMap<String, PendingCueLogin>,
-}
 
-struct PendingHarkLogin {
-  uuid: String,
-  verifier: String,
-  region: Option<String>,
-  expires_at: std::time::Instant,
-  #[cfg(any(desktop, target_os = "android"))]
-  browser_url: String,
-}
 
-#[derive(Default)]
-struct PendingHarkLoginState {
-  nonces: HashMap<String, PendingHarkLogin>,
-  #[cfg(mobile)]
-  last_browser_open: Option<(String, u64)>,
-}
-
-impl PendingHarkLoginState {
-  fn register(
-    &mut self,
-    uuid: &str,
-    started: crate::protocol_hark::HarkSocialOAuthStart,
-  ) -> (String, String) {
-    let now = std::time::Instant::now();
-    self.nonces.retain(|_, pending| pending.uuid != uuid && pending.expires_at > now);
-    self.nonces.insert(
-      started.pkce.nonce.clone(),
-      PendingHarkLogin {
-        uuid: uuid.to_string(),
-        verifier: started.pkce.verifier,
-        region: started.region,
-        expires_at: now + BROWSER_LOGIN_TIMEOUT,
-        #[cfg(any(desktop, target_os = "android"))]
-        browser_url: started.browser_url.clone(),
-      },
-    );
-    (started.pkce.nonce, started.browser_url)
-  }
-
-  #[cfg(any(desktop, target_os = "android"))]
-  fn browser_url(&self, uuid: &str) -> Option<String> {
-    let now = std::time::Instant::now();
-    self.nonces.values()
-      .find(|pending| pending.uuid == uuid && pending.expires_at > now)
-      .map(|pending| pending.browser_url.clone())
-  }
-}
-
-struct DotOAuthPending {
-  uuid: String,
-  state: String,
-  code_verifier: String,
-  redirect_uri: String,
-  #[allow(dead_code)]
-  auth_url: String,
-  cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
-}
-
-struct GeminiBrowserLoginPending {
-  uuid: String,
-  cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
-}
 
 const MAX_PROTOCOL_AUTO_APPROVALS: usize = 24;
 
@@ -827,7 +646,7 @@ fn pick_protocol_auto_approve_decision(
   if is_dangerous_protocol_approval(approval) {
     return None;
   }
-  if !(provider_id.is_muse() || provider_id.is_hark()) {
+  if !provider_id.is_muse() {
     return None;
   }
   for target in [
@@ -930,7 +749,6 @@ fn pick_muse_auto_approve_decision(approval: &DirectApprovalRequest) -> Option<S
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn auto_resolve_protocol_approvals(
   provider_id: &ProviderId,
-  proxy_url: Option<&Url>,
   cookie_header: &str,
   bound_thread_url: Option<&str>,
   auto_approve_flag: &AtomicBool,
@@ -938,7 +756,7 @@ pub(crate) async fn auto_resolve_protocol_approvals(
   initial_outcome: crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply>,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
-  if !allow_auto_approve || !(provider_id.is_muse() || provider_id.is_hark()) {
+  if !allow_auto_approve || !provider_id.is_muse() {
     return initial_outcome;
   }
   let mut base_text = String::new();
@@ -976,7 +794,7 @@ pub(crate) async fn auto_resolve_protocol_approvals(
       };
     };
     rounds += 1;
-    eprintln!(
+    crate::log_sanitized!(
       "[protocol-auto-approve] {:?} round={} aid={} decision={}",
       provider_id, rounds, approval.approval_id, decision
     );
@@ -995,7 +813,7 @@ pub(crate) async fn auto_resolve_protocol_approvals(
       (None, None)
     };
 
-    let next_outcome = if provider_id.is_muse() {
+    let next_outcome = {
       let muse_sid = last_thread_url
         .as_deref()
         .and_then(crate::protocol_muse::parse_muse_session_id_from_thread_url)
@@ -1016,7 +834,6 @@ pub(crate) async fn auto_resolve_protocol_approvals(
         pick_decision: &pick_fn,
       };
       Box::pin(crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
-        proxy_url,
         cookie_header,
         muse_sid.as_deref(),
         &approval.approval_id,
@@ -1027,30 +844,6 @@ pub(crate) async fn auto_resolve_protocol_approvals(
         step_tx,
         Some(&inline_aa),
       ))
-      .await
-    } else {
-      let cid = approval
-        .conversation_id
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(ToString::to_string)
-        .or_else(|| {
-          last_thread_url
-            .as_deref()
-            .and_then(crate::protocol_hark::parse_hark_cid_from_thread_url)
-        })
-        .unwrap_or_default();
-      let did = approval.dispatch_id.as_deref().unwrap_or("");
-      crate::protocol_hark::resolve_approval_and_resume_with_ignored(
-        proxy_url,
-        cookie_header,
-        &cid,
-        did,
-        &approval.approval_id,
-        &decision,
-        Some(&seen_ids),
-        step_tx,
-      )
       .await
     };
 
@@ -1096,17 +889,6 @@ pub struct AiReplyNotificationPayload {
   pub window_focused: bool,
 }
 
-#[derive(Debug, Clone)]
-struct RemoteToolExecResult {
-  ok: bool,
-  text: String,
-  screenshot_jpeg_b64: Option<String>,
-  outbound_file_name: Option<String>,
-  outbound_file_blob_sha256: Option<String>,
-  outbound_file_mime: Option<String>,
-  outbound_file_size_bytes: Option<u64>,
-}
-
 pub struct SessionManager {
   current_seq: Arc<AtomicU64>,
   active_view_id: Arc<AtomicU64>,
@@ -1124,14 +906,7 @@ pub struct SessionManager {
   notification_seq: std::sync::atomic::AtomicI32,
   notification_targets: std::sync::Mutex<HashMap<i32, NotificationClickTarget>>,
   alerted_account_states: std::sync::Mutex<HashSet<(AccountKey, String)>>,
-  store_mutation_version: AtomicU64,
-  last_pushed_mutation_version: AtomicU64,
-  auth_sync_push_seq: AtomicU64,
-  last_resume_pull_ms: AtomicU64,
-  last_events_resume_pull_ms: AtomicU64,
-  webdav_sync_lock: tokio::sync::Mutex<()>,
-  cloud_push_state: std::sync::Mutex<CloudAutoPushState>,
-  sync_cookie_cache: std::sync::Mutex<HashMap<String, Vec<crate::platform::ImportedCookieSpec>>>,
+  cookie_spec_cache: std::sync::Mutex<HashMap<String, Vec<crate::platform::ImportedCookieSpec>>>,
   #[cfg(desktop)]
   download_counter: AtomicU64,
   #[cfg(desktop)]
@@ -1144,30 +919,11 @@ pub struct SessionManager {
   windows_cookie_read_semaphore: Arc<tokio::sync::Semaphore>,
   protocol_cookie_read_lock: tokio::sync::Mutex<()>,
   windows_protocol_cookie_cache: std::sync::Mutex<HashMap<AccountKey, (String, u64)>>,
-  #[cfg(any(desktop, target_os = "android"))]
-  cue_login_state: std::sync::Mutex<PendingCueLoginState>,
-  hark_login_state: std::sync::Mutex<PendingHarkLoginState>,
-  dot_oauth_pending: std::sync::Mutex<Option<DotOAuthPending>>,
-  gemini_browser_pending: std::sync::Mutex<Option<GeminiBrowserLoginPending>>,
   direct_inflight_cancels:
     std::sync::Mutex<HashMap<(ProviderId, String, String), tokio::sync::oneshot::Sender<()>>>,
-  cue_listeners: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
-  pub(crate) cue_account_turn_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-  group_cue_watchers: std::sync::Mutex<HashMap<(String, String), tokio::sync::watch::Sender<bool>>>,
   group_muse_watchers: std::sync::Mutex<HashMap<(String, String), tokio::sync::watch::Sender<bool>>>,
-  dot_followup_watchers: std::sync::Mutex<HashMap<String, (String, tokio::sync::watch::Sender<bool>)>>,
   group_webview_interactions:
     std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<(String, Option<String>)>>>,
-  remote_tool_waiters:
-    std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<RemoteToolExecResult>>>,
-  #[cfg(desktop)]
-  browser_bridge: Arc<crate::browser_bridge::BrowserBridgeRuntime>,
-  #[cfg(desktop)]
-  local_mcp: Arc<crate::mcp_bridge::LocalMcpServerRuntime>,
-  #[cfg(desktop)]
-  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
-  pub(crate) im_channels: Arc<crate::im_channel::ImChannelRuntime>,
-  self_hosted_rt: Arc<crate::self_hosted_sync::SelfHostedRealtimeRuntime>,
   group_stop_versions: std::sync::Mutex<HashMap<String, u64>>,
   in_flight_protocol_muse: std::sync::Mutex<HashMap<AccountKey, usize>>,
   pub(crate) inner: Mutex<InnerState>,
@@ -1203,8 +959,9 @@ impl Drop for MuseInFlightGuard<'_> {
 impl SessionManager {
   pub fn new(app_data_dir: PathBuf) -> Self {
     crate::observability::init(app_data_dir.clone());
+    // Windows 首次启动收紧数据目录 ACL（后台执行，失败不阻断）。
+    crate::secret_store::ensure_app_data_acl(&app_data_dir);
     let mut loaded = load_or_migrate_store(&app_data_dir.join("accounts.json"));
-    crate::observability::set_telemetry_enabled(loaded.store.settings.telemetry_enabled);
     crate::observability::log_event(
       "INFO",
       "app",
@@ -1215,49 +972,11 @@ impl SessionManager {
         std::env::consts::ARCH
       ),
     );
-    crate::observability::record_feature("app.launch");
     let mut startup_store_dirty = false;
-    let prev_device_id = loaded.store.settings.webdav.sync_device_id.clone();
-    let _local_device_id = loaded.store.settings.webdav.ensure_device_id();
-    if loaded.store.settings.webdav.sync_device_id != prev_device_id {
+    let prev_device_id = loaded.store.settings.local_device_id.clone();
+    let _local_device_id = loaded.store.settings.ensure_local_device_id();
+    if loaded.store.settings.local_device_id != prev_device_id {
       startup_store_dirty = true;
-    }
-    #[cfg(desktop)]
-    {
-      let local_device_name = crate::self_hosted_sync::default_device_name();
-      for ext in &mut loaded.store.external_agents {
-        if ext.requires_host_binding() && ext.host_device_id.is_none() {
-          ext.host_device_id = Some(_local_device_id.clone());
-          ext.host_device_name = Some(local_device_name.clone());
-          startup_store_dirty = true;
-        }
-      }
-    }
-    crate::providers::sync_custom_providers(&loaded.store.custom_providers);
-    for acc in &mut loaded.store.accounts {
-      if acc.provider_id.is_dot() && !acc.lightweight_chat {
-        acc.lightweight_chat = true;
-        startup_store_dirty = true;
-      }
-      if acc.provider_id.is_custom() {
-        let needs_fix = acc.auth_state != AuthState::Authenticated
-          || acc.cookie_expires_at_ms.is_some()
-          || acc.cookie_session_only
-          || (acc.auto_alias && acc.alias == "待登录账号");
-        if needs_fix {
-          acc.auth_state = AuthState::Authenticated;
-          acc.cookie_expires_at_ms = None;
-          acc.cookie_session_only = false;
-          if acc.auto_alias && acc.alias == "待登录账号" {
-            acc.alias = resolve_provider(&acc.provider_id)
-              .map(|s| s.info.short_name)
-              .filter(|s| !s.trim().is_empty())
-              .unwrap_or_else(|| "自定义账号".to_string());
-            acc.auto_alias = false;
-          }
-          startup_store_dirty = true;
-        }
-      }
     }
     if startup_store_dirty && loaded.storage.error().is_none() {
       if let Err(error) = loaded.storage.save(&mut loaded.store, MessageWrites::Unchanged) {
@@ -1278,18 +997,6 @@ impl SessionManager {
         resolve_provider(pid).is_some_and(|spec| spec.info.enabled)
       })
       .unwrap_or_else(ProviderId::muse);
-    #[cfg(desktop)]
-    let initial_bridge_cfg = loaded.store.settings.browser_bridge.clone();
-    #[cfg(desktop)]
-    let browser_bridge =
-      crate::browser_bridge::BrowserBridgeRuntime::new(app_data_dir.clone(), initial_bridge_cfg);
-    #[cfg(desktop)]
-    let local_mcp =
-      crate::mcp_bridge::LocalMcpServerRuntime::new(loaded.store.settings.local_mcp.clone());
-    #[cfg(desktop)]
-    let im_channels = crate::im_channel::ImChannelRuntime::new();
-    let self_hosted_rt = crate::self_hosted_sync::SelfHostedRealtimeRuntime::new();
-
     Self {
       current_seq: Arc::new(AtomicU64::new(1)),
       active_view_id: Arc::new(AtomicU64::new(0)),
@@ -1307,14 +1014,7 @@ impl SessionManager {
       notification_seq: std::sync::atomic::AtomicI32::new(100),
       notification_targets: std::sync::Mutex::new(HashMap::new()),
       alerted_account_states: std::sync::Mutex::new(HashSet::new()),
-      store_mutation_version: AtomicU64::new(0),
-      last_pushed_mutation_version: AtomicU64::new(0),
-      auth_sync_push_seq: AtomicU64::new(0),
-      last_resume_pull_ms: AtomicU64::new(0),
-      last_events_resume_pull_ms: AtomicU64::new(0),
-      webdav_sync_lock: tokio::sync::Mutex::new(()),
-      cloud_push_state: std::sync::Mutex::new(CloudAutoPushState::default()),
-      sync_cookie_cache: std::sync::Mutex::new(HashMap::new()),
+      cookie_spec_cache: std::sync::Mutex::new(HashMap::new()),
       #[cfg(desktop)]
       download_counter: AtomicU64::new(1),
       #[cfg(desktop)]
@@ -1327,26 +1027,9 @@ impl SessionManager {
       windows_cookie_read_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
       protocol_cookie_read_lock: tokio::sync::Mutex::new(()),
       windows_protocol_cookie_cache: std::sync::Mutex::new(HashMap::new()),
-      #[cfg(any(desktop, target_os = "android"))]
-      cue_login_state: std::sync::Mutex::new(PendingCueLoginState::default()),
-      hark_login_state: std::sync::Mutex::new(PendingHarkLoginState::default()),
-      dot_oauth_pending: std::sync::Mutex::new(None),
-      gemini_browser_pending: std::sync::Mutex::new(None),
       direct_inflight_cancels: std::sync::Mutex::new(HashMap::new()),
-      cue_listeners: std::sync::Mutex::new(HashMap::new()),
-      cue_account_turn_locks: std::sync::Mutex::new(HashMap::new()),
-      group_cue_watchers: std::sync::Mutex::new(HashMap::new()),
       group_muse_watchers: std::sync::Mutex::new(HashMap::new()),
-      dot_followup_watchers: std::sync::Mutex::new(HashMap::new()),
       group_webview_interactions: std::sync::Mutex::new(HashMap::new()),
-      remote_tool_waiters: std::sync::Mutex::new(HashMap::new()),
-      #[cfg(desktop)]
-      browser_bridge,
-      #[cfg(desktop)]
-      local_mcp,
-      #[cfg(desktop)]
-      im_channels,
-      self_hosted_rt,
       group_stop_versions: std::sync::Mutex::new(HashMap::new()),
       in_flight_protocol_muse: std::sync::Mutex::new(HashMap::new()),
       inner: Mutex::new(InnerState {
@@ -1376,13 +1059,6 @@ impl SessionManager {
         account_page_errors: HashMap::new(),
         cookie_identity_hints: HashMap::new(),
         recent_synced_cookie_keys: HashMap::new(),
-        cue_browser_waiting_uuid: None,
-        hark_browser_waiting_uuid: None,
-        dot_browser_waiting_uuid: None,
-        dot_oauth_authorize_url: None,
-        gemini_browser_waiting_uuid: None,
-        xiaodou_pending_clear: HashSet::new(),
-        xiaodou_sms_pre_cookies: HashMap::new(),
         notice: loaded.startup_notice,
         modal_active: false,
         desktop_drawer_open: false,
@@ -1404,12 +1080,8 @@ impl SessionManager {
         global_shortcut_error: None,
         active_group_id: None,
         lan_sync_cancel: None,
-        active_relay_drop: None,
         pending_open_urls: HashMap::new(),
         protocol_capture_enabled: false,
-        self_hosted_sync_status: Default::default(),
-        remote_hosts: HashMap::new(),
-        last_direct_stream_push_ms: HashMap::new(),
       }),
     }
   }
@@ -1438,9 +1110,6 @@ impl SessionManager {
     &self,
     key: &AccountKey,
   ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-    if key.provider_id.is_external() {
-      return None;
-    }
     let lock = {
       let mut locked = self.inner.lock().await;
       Arc::clone(locked.group_member_locks.entry(base_account_key(key)).or_default())
@@ -1459,7 +1128,6 @@ impl SessionManager {
   async fn send_muse_protocol_with_tracking(
     &self,
     key: &AccountKey,
-    proxy_url: Option<&Url>,
     cookie_header: &str,
     prompt: &str,
     attachments: &[crate::protocol_client::DirectUploadAttachment],
@@ -1478,7 +1146,6 @@ impl SessionManager {
       pick_decision: &pick_muse_auto_approve_decision,
     };
     let res = Box::pin(crate::protocol_muse::send_and_stream_reply_with_auto_approve(
-      proxy_url,
       cookie_header,
       prompt,
       attachments,
@@ -1502,7 +1169,6 @@ impl SessionManager {
     &self,
     key: &AccountKey,
     title: &str,
-    proxy_url: Option<&Url>,
     cookie_header: &str,
     prompt: &str,
     attachments: &[crate::protocol_client::DirectUploadAttachment],
@@ -1523,7 +1189,6 @@ impl SessionManager {
     let res = Box::pin(crate::protocol_muse::send_side_chat_stream_reply(
       &key.uuid,
       title,
-      proxy_url,
       cookie_header,
       prompt,
       attachments,
@@ -1548,7 +1213,6 @@ impl SessionManager {
     key: &AccountKey,
     group_title: &str,
     bound_thread_url: Option<&str>,
-    proxy_url: Option<&Url>,
     cookie_header: &str,
     prompt: &str,
     attachments: &[crate::protocol_client::DirectUploadAttachment],
@@ -1570,7 +1234,6 @@ impl SessionManager {
       &key.uuid,
       group_title,
       bound_thread_url,
-      proxy_url,
       cookie_header,
       prompt,
       attachments,
@@ -1593,7 +1256,6 @@ impl SessionManager {
   pub(crate) async fn resolve_muse_approval_with_tracking(
     &self,
     key: &AccountKey,
-    proxy_url: Option<&Url>,
     cookie_header: &str,
     session_id: Option<&str>,
     approval_id: &str,
@@ -1615,7 +1277,6 @@ impl SessionManager {
       pick_decision: &pick_muse_auto_approve_decision,
     };
     let res = Box::pin(crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
-      proxy_url,
       cookie_header,
       session_id,
       approval_id,
@@ -1688,7 +1349,7 @@ impl SessionManager {
         ) = {
           let locked = mgr.inner.lock().await;
           let mut seen = HashSet::new();
-          let mut out: Vec<(AccountKey, Option<Url>)> = Vec::new();
+          let mut out: Vec<AccountKey> = Vec::new();
           let mut group_ap: Vec<(String, String, String, String)> = Vec::new();
           let mut direct_ap: Vec<(ProviderId, String, String, String, String)> = Vec::new();
           let mut resolving_muse: HashSet<AccountKey> = mgr
@@ -1714,16 +1375,12 @@ impl SessionManager {
               if require_webview && acc.lightweight_chat {
                 return;
               }
-              if let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) {
-                out.push((base, proxy));
-              }
+              let _ = acc;
+              out.push(base);
             }
           };
 
           if let Some(ref slot) = locked.active_slot {
-            #[cfg(mobile)]
-            let webview_open = slot.view_instance_id > 0;
-            #[cfg(desktop)]
             let webview_open = true;
             if webview_open {
               push_muse_target(&slot.account_key, false);
@@ -1777,13 +1434,13 @@ impl SessionManager {
                 continue;
               };
               let ap_prov = ap.provider.trim();
-              if ap_prov != "muse" && ap_prov != "hark" {
+              if ap_prov != "muse" {
                 continue;
               }
-              if sender_key.provider_id.is_muse() && ap_prov == "muse" {
+              if sender_key.provider_id.is_muse() {
                 resolving_muse.insert(base_account_key(sender_key));
               }
-              if sender_key.provider_id.is_muse() || sender_key.provider_id.is_hark() {
+              if sender_key.provider_id.is_muse() {
                 if let Some(decision) = pick_protocol_auto_approve_decision(&sender_key.provider_id, ap) {
                   if can_trigger_msg(&m.id, &ap.approval_id) {
                     group_ap.push((g.id.clone(), m.id.clone(), ap.approval_id.clone(), decision));
@@ -1792,8 +1449,8 @@ impl SessionManager {
               }
             }
           }
-          for c in &locked.store.cue_direct_chats {
-            let pid = c.provider_id.clone().unwrap_or_else(ProviderId::cue);
+          for c in &locked.store.direct_chats {
+            let pid = c.provider_id.clone().unwrap_or_else(ProviderId::muse);
             for m in &c.messages {
               if m.status != GroupReplyStatus::WaitingApproval {
                 continue;
@@ -1802,17 +1459,17 @@ impl SessionManager {
                 continue;
               };
               let ap_prov = ap.provider.trim();
-              if ap_prov != "muse" && ap_prov != "hark" {
+              if ap_prov != "muse" {
                 continue;
               }
               let k = AccountKey {
                 provider_id: pid.clone(),
                 uuid: c.account_uuid.clone(),
               };
-              if pid.is_muse() && ap_prov == "muse" {
+              if pid.is_muse() {
                 resolving_muse.insert(base_account_key(&k));
               }
-              if pid.is_muse() || pid.is_hark() {
+              if pid.is_muse() {
                 if let Some(decision) = pick_protocol_auto_approve_decision(&pid, ap) {
                   if can_trigger_msg(&m.id, &ap.approval_id) {
                     direct_ap.push((pid.clone(), c.account_uuid.clone(), m.id.clone(), ap.approval_id.clone(), decision));
@@ -1822,7 +1479,7 @@ impl SessionManager {
             }
           }
           drop(push_muse_target);
-          let mut target_sig: Vec<AccountKey> = out.iter().map(|(k, _)| k.clone()).collect();
+          let mut target_sig: Vec<AccountKey> = out.clone();
           target_sig.sort_by(|a, b| {
             a.provider_id
               .as_str()
@@ -1841,7 +1498,7 @@ impl SessionManager {
           if cold_due {
             last_cold_muse_sweep = Some(std::time::Instant::now());
             let now_inst = std::time::Instant::now();
-            let mut eligible_cold: Vec<(AccountKey, Option<Url>)> = Vec::new();
+            let mut eligible_cold: Vec<AccountKey> = Vec::new();
             for acc in &locked.store.accounts {
               if acc.provider_id.is_muse() && acc.auth_state == AuthState::Authenticated {
                 let k = AccountKey {
@@ -1857,9 +1514,7 @@ impl SessionManager {
                 {
                   continue;
                 }
-                if let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) {
-                  eligible_cold.push((k, proxy));
-                }
+                eligible_cold.push(k);
               }
             }
             const MAX_COLD_SWEEP_BATCH: usize = 6;
@@ -1868,10 +1523,10 @@ impl SessionManager {
               let start = cold_cursor % total_cold;
               let take_n = total_cold.min(MAX_COLD_SWEEP_BATCH);
               for i in 0..take_n {
-                let (k, proxy) = eligible_cold[(start + i) % total_cold].clone();
+                let k = eligible_cold[(start + i) % total_cold].clone();
                 if seen.insert(k.clone()) {
                   cold_targets_set.insert(k.clone());
-                  out.push((k, proxy));
+                  out.push(k);
                 }
               }
               cold_cursor = (start + take_n) % total_cold;
@@ -1939,9 +1594,9 @@ impl SessionManager {
           });
         }
 
-        let targets: Vec<(AccountKey, Option<Url>)> = targets
+        let targets: Vec<AccountKey> = targets
           .into_iter()
-          .filter(|(k, _)| !resolving_muse_accounts.contains(k))
+          .filter(|k| !resolving_muse_accounts.contains(k))
           .collect();
         if targets.is_empty() {
           tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -1952,7 +1607,7 @@ impl SessionManager {
         let mut active_approval_keys: Vec<AccountKey> = Vec::new();
         let sem = Arc::new(tokio::sync::Semaphore::new(4));
         let mut handles = Vec::with_capacity(targets.len());
-        for (key, proxy_url) in targets {
+        for key in targets {
           let Ok(permit) = sem.clone().acquire_owned().await else {
             break;
           };
@@ -1972,7 +1627,6 @@ impl SessionManager {
             match tokio::time::timeout(
               std::time::Duration::from_secs(timeout_secs),
               crate::protocol_muse::poll_and_decide_pending_approvals(
-                proxy_url.as_ref(),
                 &cookie_header,
                 pick_muse_auto_approve_decision,
               ),
@@ -2194,7 +1848,6 @@ impl SessionManager {
 
   pub fn set_ui_language(&self, english: bool) {
     self.ui_english.store(english, Ordering::Relaxed);
-    crate::welfare::set_ui_language(english);
   }
 
   fn notification_text<'a>(&self, chinese: &'a str, english: &'a str) -> &'a str {
@@ -2230,24 +1883,11 @@ impl SessionManager {
       .and_then(|mut map| map.remove(&id))
   }
 
-  pub(crate) fn mark_store_dirty(&self) {
-    self.store_mutation_version.fetch_add(1, Ordering::SeqCst);
-  }
 
-  pub(super) fn reset_cloud_auto_push_backoff(&self) {
-    let mut st = self
-      .cloud_push_state
-      .lock()
-      .unwrap_or_else(|e| e.into_inner());
-    st.consecutive_failures = 0;
-    st.next_retry_at = None;
-    st.fatal_passphrase = None;
-  }
-
-  pub(super) fn invalidate_sync_cookie_cache(&self, key: &AccountKey) {
+  pub(super) fn invalidate_cookie_spec_cache(&self, key: &AccountKey) {
     let key_str = format!("{}:{}", key.provider_id.as_str(), key.uuid);
     let mut cache = self
-      .sync_cookie_cache
+      .cookie_spec_cache
       .lock()
       .unwrap_or_else(|e| e.into_inner());
     cache.remove(&key_str);
@@ -2395,9 +2035,6 @@ impl SessionManager {
   }
 
   async fn check_and_alert_account_health(&self, app: &AppHandle, key: &AccountKey) {
-    if key.provider_id.is_custom() {
-      return;
-    }
     let acc_opt = {
       let locked = self.inner.lock().await;
       locked
@@ -2493,11 +2130,11 @@ impl SessionManager {
         "Enable system notifications or a notification sound.",
       ).to_string());
     }
-    let title = self.notification_text("叠号 · 通知测试", "叠号 · Test notification");
+    let title = self.notification_text("双号台 · 通知测试", "双号台 · Test notification");
     let body = self.notification_text("AI 回复通知已启用", "AI reply notifications are enabled.");
     let permission_error = self.notification_text(
-      "系统通知权限未授予，请在系统设置中允许「叠号」发送通知",
-      "Allow notifications for 叠号 in your system settings.",
+      "系统通知权限未授予，请在系统设置中允许「双号台」发送通知",
+      "Allow notifications for 双号台 in your system settings.",
     );
     let send_error = self.notification_text("发送测试通知失败", "Failed to send test notification");
     let task_error = self.notification_text("通知任务异常", "Notification task failed");
@@ -2556,28 +2193,6 @@ impl SessionManager {
     }
   }
 
-  #[cfg(desktop)]
-  pub(crate) fn register_desktop_stop_shortcut(app: &AppHandle) {
-    use tauri::Emitter;
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-
-    let gs = app.global_shortcut();
-    let _ = gs.on_shortcut("CommandOrControl+Shift+Escape", |app_cb, _hotkey, event| {
-      if event.state == ShortcutState::Pressed {
-        crate::desktop_tools::trigger_emergency_stop();
-        let _ = app_cb.emit(
-          "desktop-control-progress",
-          crate::desktop_tools::DesktopControlProgress {
-            active: false,
-            step: 0,
-            max_steps: 0,
-            action: "已触发急停".to_string(),
-            target_name: String::new(),
-          },
-        );
-      }
-    });
-  }
 
   #[cfg(desktop)]
   async fn apply_global_shortcut_on(app: &AppHandle, shortcut: &str) -> Result<bool, String> {
@@ -2588,7 +2203,6 @@ impl SessionManager {
 
       let gs = app_handle.global_shortcut();
       let _ = gs.unregister_all();
-      Self::register_desktop_stop_shortcut(&app_handle);
       if trimmed.is_empty() {
         return Ok(false);
       }
@@ -2667,438 +2281,28 @@ impl SessionManager {
       group_chats: locked.store.group_chats.clone(),
       history_starts: locked.storage.history_starts(),
       active_group_id: locked.active_group_id.clone(),
-      external_agents: locked.store.external_agents.clone(),
-      cue_direct_chats: locked.store.cue_direct_chats.clone(),
-      proxy_pools: locked.store.proxy_pools.clone(),
+      direct_chats: locked.store.direct_chats.clone(),
       account_errors,
-      cue_browser_waiting_uuid: locked.cue_browser_waiting_uuid.clone(),
-      hark_browser_waiting_uuid: locked.hark_browser_waiting_uuid.clone(),
-      dot_browser_waiting_uuid: locked.dot_browser_waiting_uuid.clone(),
-      dot_oauth_authorize_url: locked.dot_oauth_authorize_url.clone(),
-      gemini_browser_waiting_uuid: locked.gemini_browser_waiting_uuid.clone(),
-      official_relay_url: crate::sync_bundle::official_relay_url(),
-      official_server_url: crate::self_hosted_sync::official_server_url(),
       protocol_capture_enabled: locked.protocol_capture_enabled,
-      custom_providers: locked.store.custom_providers.clone(),
       prompt_templates: locked.store.prompt_templates.clone(),
       notes: locked.store.notes.clone(),
-      self_hosted_sync_status: locked.self_hosted_sync_status.clone(),
-      local_device_id: locked.store.settings.webdav.sync_device_id.clone(),
-      local_device_name: crate::self_hosted_sync::default_device_name(),
-      remote_control_sync_allowed: crate::extensions::is_remote_control_sync_allowed(
-        &locked.store.settings.webdav.url,
-      ),
-      cloud_account: locked
-        .store
-        .cloud_account
-        .to_snapshot(crate::self_hosted_sync::official_server_url().as_deref()),
-      remote_hosts: if crate::extensions::is_remote_control_sync_allowed(
-        &locked.store.settings.webdav.url,
-      ) {
-        locked.remote_hosts.values().cloned().collect()
-      } else {
-        Vec::new()
-      },
+      local_device_id: locked.store.settings.local_device_id.clone(),
+      local_device_name: crate::platform::default_device_name(),
     }
   }
 
-  fn resolve_account_pool_route_candidates(
-    store: &AccountsStoreFile,
-    pool_id: &str,
-    account_uuid: &str,
-    provider_id: &str,
-    alias: Option<&str>,
-    session_nonce: Option<&str>,
-    preferred_node_id: Option<&str>,
-    expand_rand: bool,
-  ) -> Result<Option<(String, Vec<(String, String, Url)>, usize, bool, bool)>, String> {
-    let Some(pool) = store.proxy_pools.iter().find(|p| p.id == pool_id) else {
-      return Ok(None);
-    };
-    let sb_nodes = crate::singbox_sidecar::get_pool_local_nodes(&pool.id);
-    let mut candidates: Vec<(String, String, Url)> =
-      Vec::with_capacity(pool.proxies.len() + sb_nodes.len());
-    for raw in &pool.proxies {
-      let resolved = platform::resolve_proxy_url_template_with_session(
-        raw,
-        provider_id,
-        account_uuid,
-        alias,
-        session_nonce,
-        expand_rand,
-      );
-      if let Some(url) = platform::parse_account_proxy(&resolved)? {
-        candidates.push((format!("manual:{raw}"), raw.clone(), url));
-      }
-    }
-    for n in sb_nodes {
-      #[cfg(mobile)]
-      if !pool.subscription_nodes.iter().any(|node| node.enabled && node.id == n.node_id) {
-        continue;
-      }
-      #[cfg(mobile)]
-      let proxy_url = if expand_rand {
-        n.url
-      } else {
-        let port = n.url.port().ok_or_else(|| "订阅节点缺少本地端口".to_string())?;
-        Url::parse(&format!("socks5h://127.0.0.1:{port}")).map_err(|error| error.to_string())?
-      };
-      #[cfg(desktop)]
-      let proxy_url = n.url;
-      candidates.push((n.node_id, n.name, proxy_url));
-    }
-    if let Some(preferred) = preferred_node_id
-      .map(str::trim)
-      .filter(|id| !id.is_empty())
-    {
-      candidates.retain(|(id, _, _)| id == preferred);
-    }
-    if candidates.is_empty() {
-      return Ok(None);
-    }
-    let clean_pref = preferred_node_id.map(str::trim).filter(|s| !s.is_empty());
-    let (active_idx, pinned) = match clean_pref.and_then(|pref| {
-      candidates.iter().position(|(id, _, _)| id == pref)
-    }) {
-      Some(idx) => (idx, true),
-      None => (
-        crate::proxy_bridge::hash_pool_node_index(account_uuid, candidates.len()),
-        false,
-      ),
-    };
-    Ok(Some((
-      pool.name.clone(),
-      candidates,
-      active_idx,
-      pinned,
-      pool.dynamic_rotating,
-    )))
-  }
-
-  #[allow(dead_code)]
   pub async fn app_data_dir(&self) -> PathBuf {
     self.inner.lock().await.app_data_dir.clone()
   }
 
   #[cfg(desktop)]
   #[allow(dead_code)]
-  pub async fn resolve_external_proxy_url(
-    &self,
-    scope_id: &str,
-    platform_tag: &str,
-    label: Option<&str>,
-    proxy_pool_id: Option<&str>,
-    proxy_url: Option<&str>,
-  ) -> Result<Option<Url>, String> {
-    let locked = self.inner.lock().await;
-    if let Some(pool_id) = proxy_pool_id.map(str::trim).filter(|s| !s.is_empty()) {
-      if let Some((_, candidates, active_idx, pinned, dynamic_rotating)) =
-        Self::resolve_account_pool_route_candidates(
-          &locked.store,
-          pool_id,
-          scope_id,
-          platform_tag,
-          label,
-          None,
-          None,
-          false,
-        )?
-      {
-        let urls = candidates.into_iter().map(|(_, _, u)| u).collect();
-        let preferred_idx = if pinned { Some(active_idx) } else { None };
-        let local_url = crate::proxy_bridge::resolve_pool_http_proxy(
-          scope_id,
-          pool_id,
-          urls,
-          preferred_idx,
-          dynamic_rotating,
-        )?;
-        return Ok(Some(local_url));
-      }
-      return Err("绑定的代理池没有可用节点".to_string());
-    }
-    if let Some(raw_proxy) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
-      let expanded = platform::resolve_proxy_url_template_with_session(
-        raw_proxy,
-        platform_tag,
-        scope_id,
-        label,
-        None,
-        false,
-      );
-      return platform::parse_account_proxy(&expanded);
-    }
-    Ok(None)
-  }
-
-  pub(crate) fn resolve_account_effective_proxy(
-    store: &AccountsStoreFile,
-    account: &AccountRecord,
-  ) -> Result<Option<Url>, String> {
-    if let Some(pool_id) = account.proxy_pool_id.as_deref() {
-      if let Some((_, candidates, active_idx, pinned, dynamic_rotating)) =
-        Self::resolve_account_pool_route_candidates(
-          store,
-          pool_id,
-          &account.uuid,
-          account.provider_id.as_str(),
-          Some(&account.alias),
-          account.proxy_session_nonce.as_deref(),
-          account.proxy_pool_node_id.as_deref(),
-          false,
-        )?
-      {
-        let urls = candidates.into_iter().map(|(_, _, u)| u).collect();
-        let preferred_idx = if pinned { Some(active_idx) } else { None };
-        let local_url = crate::proxy_bridge::resolve_pool_http_proxy(
-          &account.uuid,
-          pool_id,
-          urls,
-          preferred_idx,
-          dynamic_rotating,
-        )?;
-        return Ok(Some(local_url));
-      }
-      if let Some(err) = crate::singbox_sidecar::last_sync_error() {
-        return Err(format!("代理池内核未就绪，已阻止直连（{err}）"));
-      }
-      return Err("绑定的代理池或指定节点不可用，已阻止直连".to_string());
-    }
-    let resolved_single = platform::resolve_proxy_url_template_with_session(
-      account.proxy_url.as_deref().unwrap_or_default(),
-      account.provider_id.as_str(),
-      &account.uuid,
-      Some(&account.alias),
-      account.proxy_session_nonce.as_deref(),
-      false,
-    );
-    if account.proxy_pool_id.is_none()
-      && account.proxy_via_relay
-      && !resolved_single.trim().is_empty()
-      && (store.settings.relay_proxy.enabled || account.proxy_relay_url.is_some())
-    {
-      if let Some(chained) = crate::singbox_sidecar::get_chained_account_proxy(&account.uuid) {
-        let local_url = crate::proxy_bridge::resolve_pool_http_proxy(
-          &account.uuid,
-          "__relay_chain__",
-          vec![chained],
-          Some(0),
-          false,
-        )?;
-        return Ok(Some(local_url));
-      }
-      #[cfg(any(desktop, mobile))]
-      if account.proxy_relay_url.is_some()
-        || crate::singbox_sidecar::resolve_relay_outbound(
-          &store.settings.relay_proxy,
-          &store.proxy_pools,
-        )
-        .is_some()
-      {
-        return Err("中转链式代理未就绪，已阻止绕过中转直连".to_string());
-      }
-    }
-    let parsed = platform::parse_account_proxy(&resolved_single)?;
-    if account.proxy_skip_system_proxy {
-      if let Some(ref upstream) = parsed {
-        let local_url = crate::proxy_bridge::resolve_local_http_proxy_direct(upstream)?;
-        return Ok(Some(local_url));
-      }
-    }
-    Ok(parsed)
-  }
-
-  #[cfg_attr(not(desktop), allow(dead_code))]
-  fn sync_bound_pool_routes(store: &AccountsStoreFile, pool_id: &str) {
-    #[cfg(desktop)]
-    {
-      let Some(pool) = store.proxy_pools.iter().find(|p| p.id == pool_id) else {
-        return;
-      };
-      let mut has_template = false;
-      let mut parsed: Vec<Url> = Vec::new();
-      for p in &pool.proxies {
-        if platform::proxy_url_has_account_template(p) {
-          has_template = true;
-        }
-        if let Ok(Some(u)) = platform::parse_account_proxy(p) {
-          parsed.push(u);
-        }
-      }
-      parsed.extend(crate::singbox_sidecar::get_pool_local_proxies(&pool.id));
-      if !has_template && !parsed.is_empty() {
-        crate::proxy_bridge::sync_pool_routes(&pool.id, &parsed, pool.dynamic_rotating);
-      }
-    }
-    for acc in store
-      .accounts
-      .iter()
-      .filter(|a| a.proxy_pool_id.as_deref() == Some(pool_id))
-    {
-      if let Ok(Some((_, candidates, active_idx, pinned, dynamic_rotating))) =
-        Self::resolve_account_pool_route_candidates(
-          store,
-          pool_id,
-          &acc.uuid,
-          acc.provider_id.as_str(),
-          Some(&acc.alias),
-          acc.proxy_session_nonce.as_deref(),
-          acc.proxy_pool_node_id.as_deref(),
-          false,
-        )
-      {
-        let urls = candidates.into_iter().map(|(_, _, u)| u).collect();
-        let preferred_idx = if pinned { Some(active_idx) } else { None };
-        crate::proxy_bridge::update_account_pool_route_if_present(
-          &acc.uuid,
-          pool_id,
-          urls,
-          preferred_idx,
-          dynamic_rotating,
-        );
-      } else {
-        crate::proxy_bridge::update_account_pool_route_if_present(
-          &acc.uuid, pool_id, Vec::new(), None, false,
-        );
-      }
-    }
-  }
-
-  fn expand_proxy_pool_entries(raw_lines: &[String]) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    for raw in raw_lines {
-      let trimmed = raw.trim();
-      if trimmed.is_empty() || trimmed.starts_with('#') {
-        continue;
-      }
-      if let Some((prefix, range_part)) = trimmed.rsplit_once(':') {
-        let range_clean = range_part.trim_end_matches('/');
-        if let Some((start_s, end_s)) = range_clean.split_once('-') {
-          if !start_s.is_empty()
-            && !end_s.is_empty()
-            && start_s.bytes().all(|b| b.is_ascii_digit())
-            && end_s.bytes().all(|b| b.is_ascii_digit())
-          {
-            let start_p: u16 = start_s.parse().map_err(|_| format!("端口范围无效: {trimmed}"))?;
-            let end_p: u16 = end_s.parse().map_err(|_| format!("端口范围无效: {trimmed}"))?;
-            if start_p == 0 || end_p < start_p || end_p - start_p > 100 {
-              return Err(format!("端口范围无效或跨度过大(最多100个): {trimmed}"));
-            }
-            for port in start_p..=end_p {
-              let candidate = format!("{prefix}:{port}");
-              let parsed = platform::parse_account_proxy(&candidate)?
-                .ok_or_else(|| format!("代理地址无效: {candidate}"))?;
-              let normalized = platform::format_account_proxy(&parsed);
-              if seen.insert(normalized.clone()) {
-                out.push(normalized);
-              }
-            }
-            continue;
-          }
-        }
-      }
-      let parsed = platform::parse_account_proxy(trimmed)?
-        .ok_or_else(|| format!("代理地址无效: {trimmed}"))?;
-      let normalized = platform::format_account_proxy(&parsed);
-      if seen.insert(normalized.clone()) {
-        out.push(normalized);
-      }
-    }
-    if out.is_empty() {
-      return Err("请至少输入一条有效代理地址".to_string());
-    }
-    Ok(out)
-  }
-
-  fn sync_chained_account_routes(store: &AccountsStoreFile) {
-    for acc in &store.accounts {
-      if acc.proxy_pool_id.is_none() && acc.proxy_via_relay {
-        let urls: Vec<Url> =
-          if store.settings.relay_proxy.enabled || acc.proxy_relay_url.is_some() {
-            crate::singbox_sidecar::get_chained_account_proxy(&acc.uuid)
-              .into_iter()
-              .collect()
-          } else {
-            Vec::new()
-          };
-        crate::proxy_bridge::update_account_pool_route_if_present(
-          &acc.uuid,
-          "__relay_chain__",
-          urls,
-          Some(0),
-          false,
-        );
-      }
-    }
-  }
-
-  pub(crate) async fn sync_singbox_runtime(&self, app: &AppHandle) -> Result<(), String> {
-    #[cfg(desktop)]
-    {
-      let (pools, relay_proxy, accounts) = {
-        let locked = self.inner.lock().await;
-        (
-          locked.store.proxy_pools.clone(),
-          locked.store.settings.relay_proxy.clone(),
-          locked.store.accounts.clone(),
-        )
-      };
-      crate::singbox_sidecar::sync_runtime(app, &pools, &relay_proxy, &accounts).await?;
-      let store_snapshot = {
-        let locked = self.inner.lock().await;
-        locked.store.clone()
-      };
-      for pool in &pools {
-        Self::sync_bound_pool_routes(&store_snapshot, &pool.id);
-      }
-      Self::sync_chained_account_routes(&store_snapshot);
-    }
-    #[cfg(mobile)]
-    {
-      let _ = app;
-      static SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-      let _sync_guard = SYNC_LOCK.lock().await;
-      let (pools, relay_proxy, accounts) = {
-        let locked = self.inner.lock().await;
-        (
-          locked.store.proxy_pools.clone(),
-          locked.store.settings.relay_proxy.clone(),
-          locked.store.accounts.clone(),
-        )
-      };
-      let result = crate::singbox_sidecar::sync_runtime(&pools, &relay_proxy, &accounts).await;
-      let locked = self.inner.lock().await;
-      for pool in &locked.store.proxy_pools {
-        Self::sync_bound_pool_routes(&locked.store, &pool.id);
-      }
-      Self::sync_chained_account_routes(&locked.store);
-      for account in &locked.store.accounts {
-        if account.proxy_pool_id.as_ref().is_none_or(|pool_id| {
-          !locked.store.proxy_pools.iter().any(|pool| &pool.id == pool_id)
-        }) && !account.proxy_via_relay
-        {
-          crate::proxy_bridge::update_account_pool_route_if_present(
-            &account.uuid, "", Vec::new(), None, false,
-          );
-        }
-      }
-      result?;
-    }
-    Ok(())
-  }
-
-  pub(crate) fn emit_snapshot(&self, app: &AppHandle, snap: &ManagerSnapshot) {
-    let _ = app.emit("manager-state-changed", snap);
-  }
-
   fn emit_stream_text(app: &AppHandle, key: &str, id: &str, content: &str) -> bool {
     app.emit_to("manager", "manager-stream-text", (key, id, content)).is_ok()
   }
 
   pub async fn get_snapshot(&self) -> ManagerSnapshot {
-    let mut locked = self.inner.lock().await;
-    locked.self_hosted_sync_status = self.self_hosted_rt.status();
+    let locked = self.inner.lock().await;
     Self::snapshot_from_locked(&locked)
   }
 
@@ -3140,149 +2344,17 @@ impl SessionManager {
         }
       }
       drop(locked);
-      if let Err(err) = self.sync_singbox_runtime(app).await {
-        let mut locked = self.inner.lock().await;
-        locked.notice = Some(err);
-      }
-      #[cfg(any(target_os = "macos", windows))]
-      {
-        let mgr_cue = Arc::clone(self);
-        let app_cue = app.clone();
-        tauri::async_runtime::spawn(async move {
-          let _ = mgr_cue.ensure_cue_listener(&app_cue).await;
-        });
-      }
-      {
-        let bridge_cfg = {
-          let locked = self.inner.lock().await;
-          locked.store.settings.browser_bridge.clone()
-        };
-        if bridge_cfg.enabled {
-          self
-            .browser_bridge
-            .sync_with_config(Arc::clone(self), app.clone(), bridge_cfg)
-            .await;
-        }
-      }
-      {
-        let local_mcp_cfg = {
-          let locked = self.inner.lock().await;
-          locked.store.settings.local_mcp.clone()
-        };
-        if local_mcp_cfg.enabled {
-          self
-            .local_mcp
-            .sync_with_config(app.clone(), Arc::clone(self), local_mcp_cfg)
-            .await;
-        }
-      }
-      {
-        let im_cfgs = {
-          let locked = self.inner.lock().await;
-          locked.store.settings.im_channels.clone()
-        };
-        if im_cfgs.iter().any(|c| c.enabled) {
-          self
-            .im_channels
-            .sync_channels(Arc::clone(self), app.clone(), im_cfgs);
-        }
-      }
       self.start_webview_reply_notify_watcher(app.clone());
     }
 
-    #[cfg(mobile)]
-    {
-      let fallback_dev_id = {
-        let mut locked = self.inner.lock().await;
-        locked.store.settings.webdav.ensure_device_id()
-      };
-      let (stable_id, _) =
-        crate::self_hosted_sync::resolve_stable_device_identity(app, &fallback_dev_id).await;
-      {
-        let mut locked = self.inner.lock().await;
-        if locked.store.settings.webdav.sync_device_id != stable_id {
-          locked.store.settings.webdav.sync_device_id = stable_id;
-          locked.persist_or_notify(MessageWrites::Unchanged);
-        }
-      }
-      if let Err(err) = self.sync_singbox_runtime(app).await {
-        self.inner.lock().await.notice = Some(err);
-      }
-      let mgr = Arc::clone(self);
-      let app_clone = app.clone();
-      let channel = tauri::ipc::Channel::new(move |body| {
-        if let tauri::ipc::InvokeResponseBody::Json(raw_json) = body {
-          if let Ok(evt) =
-            serde_json::from_str::<crate::platform::mobile::MobileSessionEvent>(&raw_json)
-          {
-            let mgr_inner = Arc::clone(&mgr);
-            let app_inner = app_clone.clone();
-            tauri::async_runtime::spawn(async move {
-              mgr_inner.handle_mobile_event(&app_inner, evt).await;
-            });
-          }
-        }
-        Ok(())
-      });
-      let _ = crate::platform::mobile::subscribe_events(app, channel).await;
-    }
-
     self.start_webview_auto_approve_watcher(app.clone());
-    crate::extensions::start_pro_background_services(app.clone(), Arc::clone(self)).await;
     self.retry_pending_cleanups(app).await;
-    {
-      let webdav_cfg = {
-        let locked = self.inner.lock().await;
-        locked.store.settings.webdav.clone()
-      };
-      self
-        .self_hosted_rt
-        .sync_with_config(Arc::clone(self), app.clone(), webdav_cfg);
-      self.emit_current_snapshot(app).await;
-    }
-
-    let mgr_sh_dirty = Arc::clone(self);
-    let app_sh_dirty = app.clone();
-    tauri::async_runtime::spawn(async move {
-      let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(5));
-      interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-      interval.tick().await;
-      loop {
-        interval.tick().await;
-        let cur_ver = mgr_sh_dirty.store_mutation_version.load(Ordering::SeqCst);
-        let pushed_ver = mgr_sh_dirty
-          .last_pushed_mutation_version
-          .load(Ordering::SeqCst);
-        if cur_ver == 0 || cur_ver == pushed_ver {
-          continue;
-        }
-        let sh_ready = {
-          let locked = mgr_sh_dirty.inner.lock().await;
-          let w = &locked.store.settings.webdav;
-          locked.conflicts.is_empty()
-            && w.provider == CloudSyncProvider::SelfHosted
-            && w.auto_sync_enabled
-            && w.sync_realtime_enabled
-            && !w.url.trim().is_empty()
-            && !w.auth_token.trim().is_empty()
-            && w.sync_passphrase.trim().chars().count() >= 4
-        };
-        if !sh_ready {
-          continue;
-        }
-        let _ = mgr_sh_dirty
-          .run_cloud_auto_push(&app_sh_dirty, CloudAutoPushTrigger::Dirty)
-          .await;
-      }
-    });
+    self.emit_current_snapshot(app).await;
 
     let mgr_periodic = Arc::clone(self);
     let app_periodic = app.clone();
     tauri::async_runtime::spawn(async move {
       tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-      mgr_periodic
-        .run_cloud_auto_pull(&app_periodic, true)
-        .await;
       let lw_keys: Vec<AccountKey> = {
         let locked = mgr_periodic.inner.lock().await;
         locked
@@ -3291,8 +2363,8 @@ impl SessionManager {
           .iter()
           .filter(|a| {
             a.auth_state == AuthState::Authenticated
-              && (a.provider_id.is_cue()
-                || ((a.provider_id.is_xiaodou() || a.provider_id.is_dot()) && a.lightweight_chat))
+              && a.provider_id.is_muse()
+              && a.lightweight_chat
           })
           .map(|a| AccountKey {
             provider_id: a.provider_id.clone(),
@@ -3301,13 +2373,9 @@ impl SessionManager {
           .collect()
       };
       for key in lw_keys {
-        if key.provider_id.is_cue() {
-          let _ = mgr_periodic.refresh_cue_account_status(&app_periodic, &key.uuid).await;
-        } else {
-          let _ = mgr_periodic
-            .refresh_lightweight_account_status(&app_periodic, key, false)
-            .await;
-        }
+        let _ = mgr_periodic
+          .refresh_lightweight_account_status(&app_periodic, key, false)
+          .await;
       }
       mgr_periodic
         .refresh_web_accounts_quota_via_api(&app_periodic, false)
@@ -3324,24 +2392,8 @@ impl SessionManager {
         if interval_mins > 0 {
           mgr_periodic.trigger_silent_sync(&app_periodic, false).await;
         }
-        let _ = mgr_periodic
-          .run_cloud_auto_push(&app_periodic, CloudAutoPushTrigger::Periodic)
-          .await;
       }
     });
-
-    {
-      let mgr_gemini = Arc::clone(self);
-      let app_gemini = app.clone();
-      tauri::async_runtime::spawn(async move {
-        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(540));
-        interval.tick().await;
-        loop {
-          interval.tick().await;
-          mgr_gemini.run_gemini_keepalive_tick(&app_gemini).await;
-        }
-      });
-    }
 
     #[cfg(desktop)]
     {
@@ -3536,11 +2588,7 @@ impl SessionManager {
       };
       platform::delete_desktop_profile(app, &app_data_dir, uuid_str).await
     }
-    #[cfg(mobile)]
-    {
-      crate::platform::mobile::delete_profile(app, uuid_str).await
-    }
-    #[cfg(all(not(desktop), not(mobile)))]
+    #[cfg(not(desktop))]
     {
       let _ = (app, uuid_str);
       Ok(())
@@ -3591,108 +2639,29 @@ impl SessionManager {
       .unwrap_or_default()
   }
 
+  // 双号台不做账号级代理：每个账号的网络组即其自身，
+  // 保温池之间不存在同代理冲突。
   #[cfg(desktop)]
-  fn normalized_proxy_group(store: &AccountsStoreFile, account: &AccountRecord) -> (ProviderId, String) {
-    if let Some(pool_id) = account.proxy_pool_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-      if let Some(pool) = store.proxy_pools.iter().find(|p| p.id == pool_id) {
-        let has_template = pool
-          .proxies
-          .iter()
-          .any(|p| platform::proxy_url_has_account_template(p));
-        if pool.dynamic_rotating || has_template {
-          return (account.provider_id.clone(), format!("dynamic:{}", account.uuid));
-        }
-        let node_key = account
-          .proxy_pool_node_id
-          .as_deref()
-          .map(str::trim)
-          .filter(|s| !s.is_empty())
-          .map(|s| format!("node:{s}"))
-          .unwrap_or_else(|| {
-            let total = pool.proxies.len() + pool.subscription_nodes.iter().filter(|n| n.enabled).count();
-            if total <= 1 {
-              "single".to_string()
-            } else {
-              format!("slot:{}", crate::proxy_bridge::hash_pool_node_index(&account.uuid, total))
-            }
-          });
-        return (account.provider_id.clone(), format!("pool:{pool_id}:{node_key}"));
-      }
-    }
-    let raw_proxy = account
-      .proxy_url
-      .as_deref()
-      .map(str::trim)
-      .filter(|s| !s.is_empty())
-      .unwrap_or("");
-    if raw_proxy.is_empty() {
-      return (account.provider_id.clone(), String::new());
-    }
-    if platform::proxy_url_has_rand_template(raw_proxy) {
-      return (account.provider_id.clone(), format!("dynamic:{}", account.uuid));
-    }
-    let resolved = platform::resolve_proxy_url_template_with_session(
-      raw_proxy,
-      account.provider_id.as_str(),
-      &account.uuid,
-      Some(&account.alias),
-      account.proxy_session_nonce.as_deref(),
-      false,
-    )
-    .to_ascii_lowercase();
-    (account.provider_id.clone(), resolved)
+  fn normalized_proxy_group(_store: &AccountsStoreFile, account: &AccountRecord) -> (ProviderId, String) {
+    (account.provider_id.clone(), account.uuid.clone())
   }
 
   #[cfg(desktop)]
-  fn proxy_group_for_key(locked: &InnerState, key: &AccountKey) -> (ProviderId, String) {
-    locked
-      .store
-      .accounts
-      .iter()
-      .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
-      .map(|a| Self::normalized_proxy_group(&locked.store, a))
-      .unwrap_or_else(|| (key.provider_id.clone(), String::new()))
+  fn proxy_group_for_key(_locked: &InnerState, key: &AccountKey) -> (ProviderId, String) {
+    (key.provider_id.clone(), key.uuid.clone())
   }
 
   #[cfg(desktop)]
-  fn has_warm_proxy_conflict(locked: &InnerState, key: &AccountKey) -> bool {
-    let target_group = Self::proxy_group_for_key(locked, key);
-    if let Some(slot) = &locked.active_slot {
-      if slot.account_key != *key && Self::proxy_group_for_key(locked, &slot.account_key) == target_group {
-        return true;
-      }
-    }
-    locked
-      .warm_pool
-      .keys()
-      .any(|k| *k != *key && Self::proxy_group_for_key(locked, k) == target_group)
+  fn has_warm_proxy_conflict(_locked: &InnerState, _key: &AccountKey) -> bool {
+    false
   }
 
   #[cfg(desktop)]
   fn evict_same_proxy_group_warm_entries(
-    app: &AppHandle,
-    locked: &mut InnerState,
-    keep_key: &AccountKey,
+    _app: &AppHandle,
+    _locked: &mut InnerState,
+    _keep_key: &AccountKey,
   ) {
-    let target_group = Self::proxy_group_for_key(locked, keep_key);
-    let needs_auth_members = Self::group_needs_auth_members(locked);
-    let victims: Vec<AccountKey> = locked
-      .warm_pool
-      .keys()
-      .filter(|k| {
-        *k != keep_key
-          && Self::proxy_group_for_key(locked, k) == target_group
-          && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(*k)
-          && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
-          && !needs_auth_members.contains(*k)
-      })
-      .cloned()
-      .collect();
-    for victim in victims {
-      if let Some(entry) = locked.warm_pool.remove(&victim) {
-        Self::close_warm_entry(app, entry);
-      }
-    }
   }
 
   #[cfg(desktop)]
@@ -3854,54 +2823,6 @@ impl SessionManager {
       let needs_auth_members = Self::group_needs_auth_members(&locked);
       let idle_reclaim_mins = locked.store.settings.idle_reclaim_mins;
       let max_warm = Self::effective_max_warm_views(&locked.store.settings);
-      let isolate_same_proxy = locked.store.settings.isolate_same_proxy_keep_alive;
-      let mut closed_any = false;
-
-      if isolate_same_proxy {
-        let mut all_entries: Vec<(AccountKey, u64)> = locked
-          .warm_pool
-          .iter()
-          .filter(|(k, entry)| {
-            entry.paint_ready
-              && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(*k)
-              && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
-              && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
-              && !needs_auth_members.contains(*k)
-          })
-          .map(|(k, entry)| (k.clone(), entry.last_used_ms))
-          .collect();
-        all_entries.sort_by_key(|(_, last_used)| *last_used);
-        let mut group_counts: HashMap<(ProviderId, String), usize> = HashMap::new();
-        for k in locked.warm_pool.keys() {
-          *group_counts
-            .entry(Self::proxy_group_for_key(&locked, k))
-            .or_insert(0) += 1;
-        }
-        if let Some(slot) = &locked.active_slot {
-          if !locked.warm_pool.contains_key(&slot.account_key) {
-            *group_counts
-              .entry(Self::proxy_group_for_key(&locked, &slot.account_key))
-              .or_insert(0) += 1;
-          }
-        }
-        let mut duplicate_victims: Vec<AccountKey> = Vec::new();
-        for (victim, _) in &all_entries {
-          let group = Self::proxy_group_for_key(&locked, victim);
-          if group_counts.get(&group).copied().unwrap_or(0) > 1 {
-            duplicate_victims.push(victim.clone());
-            if let Some(cnt) = group_counts.get_mut(&group) {
-              *cnt = cnt.saturating_sub(1);
-            }
-          }
-        }
-        for victim in duplicate_victims {
-          if let Some(entry) = locked.warm_pool.remove(&victim) {
-            Self::close_warm_entry(app, entry);
-            closed_any = true;
-          }
-        }
-      }
-
       if idle_reclaim_mins > 0 {
         let idle_ms = (idle_reclaim_mins as u64) * 60_000;
         let mut candidates: Vec<(AccountKey, u64)> = locked
@@ -4057,10 +2978,9 @@ impl SessionManager {
           }
         }
       }
-      #[cfg(mobile)]
+      #[cfg(not(desktop))]
       {
-        let _ = old_slot;
-        let _ = crate::platform::mobile::close_active_session(app, next_seq).await;
+        let _ = (old_slot, next_seq);
       }
     }
     #[cfg(desktop)]
@@ -4213,18 +3133,12 @@ impl SessionManager {
       .saturating_sub(bottom_inset_phys);
 
     let active_committed_label = locked.active_slot.as_ref().and_then(|slot| {
-      let hiding_native_stage = slot.account_key.provider_id.is_external()
-        || locked
-          .store
-          .accounts
-          .iter()
-          .find(|a| a.provider_id == slot.account_key.provider_id && a.uuid == slot.account_key.uuid)
-          .is_some_and(Self::uses_native_direct_stage);
-      let hiding_browser_wait = hiding_native_stage
-        || (slot.account_key.provider_id.is_cue()
-          && locked.cue_browser_waiting_uuid.as_deref() == Some(slot.account_key.uuid.as_str()))
-        || (slot.account_key.provider_id.is_hark()
-          && locked.hark_browser_waiting_uuid.as_deref() == Some(slot.account_key.uuid.as_str()));
+      let hiding_browser_wait = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == slot.account_key.provider_id && a.uuid == slot.account_key.uuid)
+        .is_some_and(Self::uses_native_direct_stage);
       if slot.committed && !hiding_browser_wait {
         locked
           .warm_pool
@@ -4490,112 +3404,8 @@ impl SessionManager {
     Self::apply_desktop_layout_locked(app, &locked);
   }
 
-  pub(super) async fn run_gemini_keepalive_tick(self: &Arc<Self>, app: &AppHandle) {
-    let targets: Vec<(AccountKey, Option<Url>, PathBuf)> = {
-      let locked = self.inner.lock().await;
-      locked
-        .store
-        .accounts
-        .iter()
-        .filter(|a| {
-          a.provider_id.is_gemini()
-            && a.auth_state == AuthState::Authenticated
-            && !crate::protocol_gemini::is_keepalive_paused(&a.uuid)
-        })
-        .filter_map(|a| {
-          let key = AccountKey {
-            provider_id: a.provider_id.clone(),
-            uuid: a.uuid.clone(),
-          };
-          if locked.store.pending_cleanup.contains(&key) {
-            return None;
-          }
-          let proxy = Self::resolve_account_effective_proxy(&locked.store, a)
-            .ok()
-            .flatten();
-          let pdir = locked.app_data_dir.join("profiles").join(&a.uuid);
-          Some((key, proxy, pdir))
-        })
-        .collect()
-    };
 
-    for (idx, (key, proxy_url, profile_dir)) in targets.into_iter().enumerate() {
-      if idx > 0 {
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-      }
-      let Ok(cookie_header) = self.read_protocol_cookie_header_for_key(app, &key).await else {
-        continue;
-      };
-      let outcome = crate::protocol_gemini::keepalive_rotate_once(
-        &profile_dir,
-        &key.uuid,
-        proxy_url.as_ref(),
-        &cookie_header,
-      )
-      .await;
-      if let crate::protocol_gemini::GeminiRotateOutcome::AuthFailed(_) = outcome {
-        self.apply_logged_out_state(app, key, 0).await;
-      }
-    }
-  }
-
-  pub fn start_observability_loop(self: &Arc<Self>) {
-    let mgr = Arc::clone(self);
-    tauri::async_runtime::spawn(async move {
-      tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-      loop {
-        mgr.flush_telemetry_tick().await;
-        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
-      }
-    });
-  }
-
-  pub fn trigger_telemetry_flush(self: &Arc<Self>) {
-    if !crate::observability::is_telemetry_enabled() {
-      return;
-    }
-    let mgr = Arc::clone(self);
-    tauri::async_runtime::spawn(async move {
-      mgr.flush_telemetry_tick().await;
-    });
-  }
-
-  async fn flush_telemetry_tick(&self) {
-    if !crate::observability::is_telemetry_enabled() {
-      return;
-    }
-    let Some(official_url) = crate::self_hosted_sync::official_server_url() else {
-      return;
-    };
-    let (token_opt, is_pro, locale) = {
-      let locked = self.inner.lock().await;
-      let acct = &locked.store.cloud_account;
-      let is_official = acct.is_logged_in()
-        && crate::self_hosted_sync::same_server_origin(&official_url, &acct.server_url);
-      let tok = is_official.then(|| acct.access_token.clone());
-      let pro = is_official
-        && acct.plan.eq_ignore_ascii_case("pro")
-        && (acct.plan_expires_at_ms == 0 || acct.plan_expires_at_ms > now_ms());
-      let loc = if self.ui_english.load(Ordering::Relaxed) {
-        "en"
-      } else {
-        "zh-CN"
-      };
-      (tok, pro, loc)
-    };
-    let _ = crate::observability::flush_telemetry_once(
-      &official_url,
-      token_opt.as_deref(),
-      is_pro,
-      locale,
-    )
-    .await;
-  }
-
-  async fn build_diagnostic_meta_and_auth(
-    &self,
-  ) -> (serde_json::Value, Option<String>, Option<String>, PathBuf) {
-    let official_url = crate::self_hosted_sync::official_server_url();
+  async fn build_diagnostic_meta(&self) -> (serde_json::Value, PathBuf) {
     let locked = self.inner.lock().await;
     let mut provider_counts: HashMap<String, usize> = HashMap::new();
     let mut auth_count = 0usize;
@@ -4607,16 +3417,6 @@ impl SessionManager {
         auth_count += 1;
       }
     }
-    let acct = &locked.store.cloud_account;
-    let is_official = acct.is_logged_in()
-      && official_url
-        .as_deref()
-        .is_some_and(|u| crate::self_hosted_sync::same_server_origin(u, &acct.server_url));
-    let official_token = is_official.then(|| acct.access_token.clone());
-    let is_pro = is_official
-      && acct.plan.eq_ignore_ascii_case("pro")
-      && (acct.plan_expires_at_ms == 0 || acct.plan_expires_at_ms > now_ms());
-
     let meta = serde_json::json!({
       "appVersion": env!("CARGO_PKG_VERSION"),
       "platform": crate::observability::normalized_platform_name(),
@@ -4625,27 +3425,18 @@ impl SessionManager {
       "authenticatedCount": auth_count,
       "providerCounts": provider_counts,
       "groupCount": locked.store.group_chats.len(),
-      "externalAgentCount": locked.store.external_agents.len(),
-      "proxyPoolCount": locked.store.proxy_pools.len(),
-      "relayProxyEnabled": locked.store.settings.relay_proxy.enabled,
       "enableProtocolTransport": locked.store.settings.enable_protocol_transport,
       "autoApprove": locked.store.settings.auto_approve,
       "preventSleep": locked.store.settings.prevent_sleep,
-      "officialAccountLoggedIn": is_official,
-      "isPro": is_pro,
-      "cloudSyncProvider": format!("{:?}", locked.store.settings.webdav.provider),
-      "autoSyncEnabled": locked.store.settings.webdav.auto_sync_enabled,
-      "telemetryEnabled": locked.store.settings.telemetry_enabled,
     });
-    (meta, official_url, official_token, locked.app_data_dir.clone())
+    (meta, locked.app_data_dir.clone())
   }
 
   pub async fn build_diagnostic_preview(&self) -> crate::observability::DiagnosticPreview {
-    let (meta, official_url, _, _) = self.build_diagnostic_meta_and_auth().await;
+    let (meta, _) = self.build_diagnostic_meta().await;
     let (logs_preview, log_lines) = crate::observability::read_sanitized_logs(128 * 1024);
     let byte_size = logs_preview.len();
     crate::observability::DiagnosticPreview {
-      report_server_configured: official_url.is_some(),
       platform: crate::observability::normalized_platform_name().to_string(),
       app_version: env!("CARGO_PKG_VERSION").to_string(),
       os_info: crate::observability::os_info_label(),
@@ -4660,22 +3451,22 @@ impl SessionManager {
     &self,
     app: &AppHandle,
     summary: Option<String>,
-  ) -> Result<crate::observability::DiagnosticSubmitResult, String> {
-    let (meta, _, _, app_data_dir) = self.build_diagnostic_meta_and_auth().await;
+  ) -> Result<crate::observability::DiagnosticExportResult, String> {
+    let (meta, app_data_dir) = self.build_diagnostic_meta().await;
     let clean_summary = crate::observability::sanitize_diagnostic_text(
       summary.as_deref().unwrap_or("").trim(),
     );
     let (logs, log_lines) = crate::observability::read_sanitized_logs(256 * 1024);
     let meta_pretty = serde_json::to_string_pretty(&meta).unwrap_or_else(|_| "{}".to_string());
     let bundle = format!(
-      "=== Diehao Diagnostic Bundle ===\nGeneratedAtMs: {}\nSummary: {}\n\n--- Environment Meta (Sanitized) ---\n{}\n\n--- Logs (Sanitized) ---\n{}\n",
+      "=== Dualdesk Diagnostic Bundle ===\nGeneratedAtMs: {}\nSummary: {}\n\n--- Environment Meta (Sanitized) ---\n{}\n\n--- Logs (Sanitized) ---\n{}\n",
       now_ms(),
       if clean_summary.is_empty() { "(none)" } else { &clean_summary },
       meta_pretty,
       if logs.is_empty() { "(no logs recorded)" } else { &logs }
     );
     let byte_size = bundle.len();
-    let filename = format!("diehao-diag-{}.txt", now_ms() / 1000);
+    let filename = format!("dualdesk-diag-{}.txt", now_ms() / 1000);
     #[cfg(desktop)]
     let configured_dir = self.configured_download_directory();
     #[cfg(not(desktop))]
@@ -4692,11 +3483,8 @@ impl SessionManager {
         .map_err(|e| format!("写入本地诊断日志失败: {e}"))?;
       fallback_dest
     };
-    crate::observability::record_feature("diag.export");
     let path_str = written_path.to_string_lossy().to_string();
-    Ok(crate::observability::DiagnosticSubmitResult {
-      report_id: None,
-      uploaded: false,
+    Ok(crate::observability::DiagnosticExportResult {
       saved_local_path: Some(path_str.clone()),
       log_lines,
       byte_size,
@@ -4704,36 +3492,6 @@ impl SessionManager {
     })
   }
 
-  pub async fn submit_diagnostic_report(
-    &self,
-    _app: &AppHandle,
-    summary: Option<String>,
-  ) -> Result<crate::observability::DiagnosticSubmitResult, String> {
-    let (meta, official_url, official_token, _) = self.build_diagnostic_meta_and_auth().await;
-    let Some(base_url) = official_url else {
-      return Err("当前安装包未配置官方日志接收服务，请改用「导出本地日志」发给开发者".to_string());
-    };
-    let clean_summary = summary.as_deref().unwrap_or("").trim();
-    let (logs, log_lines) = crate::observability::read_sanitized_logs(256 * 1024);
-    let byte_size = logs.len();
-    let report_id = crate::observability::submit_diagnostic_report_to_server(
-      &base_url,
-      official_token.as_deref(),
-      clean_summary,
-      &meta,
-      &logs,
-    )
-    .await?;
-    crate::observability::record_feature("diag.submit");
-    Ok(crate::observability::DiagnosticSubmitResult {
-      report_id: Some(report_id.clone()),
-      uploaded: true,
-      saved_local_path: None,
-      log_lines,
-      byte_size,
-      message: format!("脱敏日志已上报，工单号：{report_id}"),
-    })
-  }
 }
 
 #[cfg(desktop)]

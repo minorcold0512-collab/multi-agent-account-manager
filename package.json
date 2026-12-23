@@ -1,8 +1,7 @@
 {
-  "name": "multi-agent-account-manager",
+  "name": "dualdesk",
   "private": true,
-  "version": "0.9.13",
-  "homepage": "https://diehao.ldjx7.qzz.io",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,17 +10,11 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@dagrejs/dagre": "^3.1.5",
     "@tauri-apps/api": "2.12.5",
-    "@xyflow/react": "^13.1.0",
-    "pdfjs-dist": "^6.5.438",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.5",
-    "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
     "typescript": "^5.7.3",
     "vite": "^6.2.0"
   }

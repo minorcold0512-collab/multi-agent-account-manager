@@ -16,7 +16,7 @@ function loadLanguage(): AppLanguage {
 
 let language = loadLanguage();
 document.documentElement.lang = language;
-document.title = language === "en" ? "Diehao · AI Account Manager" : "叠号";
+document.title = language === "en" ? "Dualdesk · AI Account Manager" : "双号台";
 
 export function getLanguage(): AppLanguage {
   return language;
@@ -25,7 +25,7 @@ export function getLanguage(): AppLanguage {
 export function setLanguage(next: AppLanguage): void {
   language = next;
   document.documentElement.lang = next;
-  document.title = next === "en" ? "Diehao · AI Account Manager" : "叠号";
+  document.title = next === "en" ? "Dualdesk · AI Account Manager" : "双号台";
   try {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
   } catch {
@@ -90,11 +90,6 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "正在同步额度…": "Syncing quota…",
   "协议已连接": "Connected",
   "Dot 已连接": "Dot connected",
-  "ChatGPT Dot 原生通道": "ChatGPT Dot Protocol",
-  "ChatGPT 订阅": "ChatGPT Plan",
-  "Hark 额度": "Hark Quota",
-  "Hark 用量": "Hark Usage",
-  "小豆额度": "Xiaodou Quota",
   "即将重置": "Resetting soon",
   "Credits 可用": "Credits available",
   "Credits 无限": "Unlimited credits",
@@ -111,18 +106,11 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "登录态变更已自动同步至云端": "Session update synced to cloud",
   "自动同步已关闭": "Auto sync is off",
   "云端尚无备份，变更后将自动创建": "No cloud backup yet; will create after changes",
-  "Cue 登录成功，已接入原生协议通道": "Cue signed in via direct protocol",
-  "Hark Google 登录成功，正在打开账号…": "Hark Google sign-in succeeded. Opening account…",
-  "已同步 ChatGPT Dot 协议状态与额度信息": "Synced ChatGPT Dot status and quota",
-  "已同步 Hark 轻量协议状态与额度": "Synced Hark status and quota",
   "已同步 Muse 轻量协议状态与额度": "Synced Muse status and quota",
-  "已同步小豆协议状态与额度": "Synced Xiaodou status and quota",
   "已通过 Cookie 更新账号登录态并刷新页面": "Session updated via cookie and page reloaded",
   "已通过 Cookie 更新账号登录态，点击账号即可加载": "Session updated via cookie. Click the account to load",
   "已通过 Cookie 更新账号登录态，点击账号即可进入": "Session updated via cookie. Click the account to open",
   "已通过 Cookie 添加一个账号": "Account added via cookie",
-  "已保存并启用全局前置线路中转代理": "Global relay proxy saved and enabled",
-  "已关闭全局前置线路中转代理": "Global relay proxy disabled",
   "已开启协议抓包诊断：请在账号页面触发一次授权点击或文件上传，再到设置中导出抓包": "Packet diagnostics enabled. Trigger an auth click or upload, then export from Settings.",
   "已关闭协议抓包诊断": "Packet diagnostics disabled",
   "已在应用内打开 Google 授权弹窗，完成授权后将自动返回…": "Google sign-in popup opened. Returns automatically after completion…",
@@ -175,28 +163,10 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "已启动安装程序，正在退出并完成替换...": "Installer launched, exiting to update…",
   "已在 Safari 打开新版 IPA 下载地址，下载后请通过自签工具覆盖安装": "Opened new IPA URL in Safari. Install via your sideloading tool.",
   "已打开 DMG 镜像，请将应用拖入 Applications 完成覆盖安装": "Opened DMG image. Drag the app into Applications to update.",
-  "Cue 会话有效": "Cue session active",
-  "Cue 用户登录态无效": "Cue session invalid",
-  "Cue 未找到可用 Agent 会话": "No available Cue agent session found",
-  "Cue Agent 返回错误": "Cue Agent returned an error",
-  "Cue 未返回有效回复": "Cue did not return a valid reply",
-  "ChatGPT Dot 鉴权已过期，请重新登录": "ChatGPT Dot auth expired. Please sign in again.",
-  "ChatGPT 当前未登录，请重新授权登录": "ChatGPT is not signed in. Please authorize again.",
-  "ChatGPT 触发风控验证，请切回网页端窗口手动完成验证": "ChatGPT triggered verification. Switch to web view to complete it.",
-  "Hark 会话无效": "Hark session invalid",
-  "Hark 未登录": "Hark is not signed in",
-  "Hark 登录已过期": "Hark sign-in expired",
   "Muse 会话未登录": "Muse is not signed in",
   "Muse 登录已过期": "Muse sign-in expired",
   "Muse CVM 机密实例需走网页端": "Muse CVM instance requires web view",
   "Muse VM 暂未分配，回退 WebView": "Muse VM not ready; fell back to WebView",
-  "小豆登录态已失效，请重新登录或导入 Cookie": "Xiaodou session expired. Sign in again or import cookies.",
-  "小豆未返回有效文本内容": "Xiaodou returned empty text",
-  "小豆流式回复失败": "Xiaodou stream reply failed",
-  "缺少 Hark 登录 Cookie": "Missing Hark sign-in cookie",
-  "缺少小豆（豆包）登录 Cookie": "Missing Xiaodou (Doubao) sign-in cookie",
-  "所选代理池内没有可用节点（如已勾选订阅节点请先保存代理池）": "No available nodes in the selected proxy pool (save pool first if using subscription nodes)",
-  "当前平台不支持内置 sing-box 二级链式代理测试": "Chained sing-box proxy testing is not supported on this platform",
   "仅账号管理页可以拉取云端同步": "Only Account Manager can pull cloud sync",
   "仅账号管理页可以生成云同步配置二维码": "Only Account Manager can generate cloud sync config QR",
   "仅账号管理页可以导入云同步配置": "Only Account Manager can import cloud sync config",
@@ -231,7 +201,6 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "缓存文件体积过大，请使用保存功能到本地查看": "Cached file is too large for inline preview; use Save to open locally",
   "当前平台暂不支持保存到下载目录": "Saving to Downloads is not supported on this platform",
   "缓存文件已被清理或不存在": "Cached file was cleared or does not exist",
-  "仅账号管理页可以刷新代理会话": "Only Account Manager can rotate proxy sessions",
   "仅账号管理页可以登录自建同步服务": "Only Account Manager can sign in to self-hosted sync",
   "仅账号管理页可以查看已登录设备": "Only Account Manager can list signed-in devices",
   "仅账号管理页可以踢出同步设备": "Only Account Manager can revoke sync devices",
@@ -351,7 +320,6 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "同步附件加密参数长度无效": "Invalid sync attachment cipher parameter length",
   "初始化附件解密器失败": "Failed to initialize attachment decryptor",
   "同步口令不匹配或附件密文已损坏": "Passphrase mismatch or corrupted attachment ciphertext",
-  "绑定的代理池或指定节点不可用": "Bound proxy pool or selected node is unavailable",
   "无法打开目录选择器": "Unable to open folder picker",
   "下载目录路径包含不支持的字符": "Download folder path contains unsupported characters",
   "仅账号管理页可以选择下载目录": "Only Account Manager can pick a download folder",
@@ -361,20 +329,14 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "等待页面预热连接后自动发送…": "Waiting for page warm-up before sending…",
   "等待页面就绪，正在重试发送…": "Waiting for page to become ready, retrying send…",
   "Dot 网页模式仅支持桌面端": "Dot web mode is only supported on desktop",
-  "已在等待当前 Cue 账号的浏览器授权": "Already waiting for browser authorization for this Cue account",
   "等待浏览器授权超过 10 分钟，请重新登录": "Browser authorization timed out after 10 minutes, please sign in again",
-  "Hark 授权已失效，请返回登录页重试": "Hark authorization expired, please return to the sign-in page and retry",
-  "Hark 授权回调缺少有效凭据": "Hark authorization callback is missing valid credentials",
-  "Hark 登录回调校验失败，请重新登录": "Hark sign-in callback verification failed, please sign in again",
   "写入账号 Cookie 中断": "Interrupted while writing account cookies",
   "写入账号 Cookie 超时": "Timed out while writing account cookies",
   "读取账号 Cookie 失败": "Failed to read account cookies",
   "读取账号 Cookie 中断": "Interrupted while reading account cookies",
   "读取账号 Cookie 超时": "Timed out while reading account cookies",
   "请至少开启「系统弹窗通知」或「提示音」中的一项": "Enable at least one of Desktop Popup Notification or Sound Alert",
-  "拉取订阅超时，请检查网络连接或代理设置": "Subscription fetch timed out. Check your network connection or proxy settings.",
   "匿名使用统计（帮助改进常用功能与稳定性）": "Anonymous usage statistics (helps improve features & stability)",
-  "仅上报功能计数、版本号与平台等匿名指标，不包含账号、Cookie、聊天记录、提示词或代理地址；取消勾选后立即停止统计。": "Only sends anonymous feature counts, app version, and platform. Never includes accounts, cookies, chats, prompts, or proxy URLs.",
   "一键收集并上报脱敏日志": "One-click Sanitized Diagnostic Report",
   "遇到闪退、掉线或报错时可手动收集运行日志；已自动剥离 Cookie、Token、密钥、邮箱、手机号与本机用户名，决不会自动上传。": "Collect runtime logs manually when errors or crashes happen. Automatically redacts cookies, tokens, secrets, emails, phone numbers, and local usernames. Never auto-uploaded.",
   "补充遇到的问题简述（选填，例如：macOS 切号闪退 / 群聊报 TLS 错误）": "Brief description (optional, e.g. crash on switch / group TLS error)",
@@ -436,23 +398,18 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^(启动|恢复)自动拉取跳过：(.*)$/, (_, phase, reason) => `${phase === "启动" ? "Startup" : "Resume"} auto-pull skipped: ${tBackend(reason)}`],
   [/^(启动|恢复)自动合并失败：(.*)$/, (_, phase, reason) => `${phase === "启动" ? "Startup" : "Resume"} auto-merge failed: ${tBackend(reason)}`],
   [
-    /^同步完成：新增\s*(\d+)\s*个账号，更新\s*(\d+)\s*个账号，写入\s*(\d+)\s*个账号登录态(?:，合并\s*(\d+)\s*个代理池)?(?:，代理池启动失败（(.*?)）)?(?:，(\d+)\s*个账号登录态写入失败（(.*)）)?$/,
-    (_, a, u, c, pools, proxyErr, failCnt, failErr) =>
-      `Synced: +${a} added, ${u} updated, ${c} sessions written${pools ? `, ${pools} proxy pools merged` : ""}${proxyErr ? `, proxy pool start failed (${tBackend(proxyErr)})` : ""}${failCnt ? `, ${failCnt} failed (${tBackend(failErr || "")})` : ""}`,
+    /^同步完成：新增\s*(\d+)\s*个账号，更新\s*(\d+)\s*个账号，写入\s*(\d+)\s*个账号登录态(?:，(\d+)\s*个账号登录态写入失败（(.*)）)?$/,
+    (_, a, u, c, failCnt, failErr) =>
+      `Synced: +${a} added, ${u} updated, ${c} sessions written${failCnt ? `, ${failCnt} failed (${tBackend(failErr || "")})` : ""}`,
   ],
   [/^自动(上传|加密|解密|同步打包)失败：(.*)$/, (_, kind, reason) => {
     const map: Record<string, string> = { "上传": "upload", "加密": "encryption", "解密": "decryption", "同步打包": "packaging" };
     return `Auto-${map[kind] ?? "sync"} failed: ${tBackend(reason)}`;
   }],
-  [/^已同步 Cue Agent\/角色列表（共\s*(\d+)\s*个）$/, (_, count) => `Synced Cue roles (${count} total)`],
   [/^已为「(.+?)」开启原生轻量单聊，已释放网页视图$/, (_, alias) => `Enabled lightweight chat for "${alias}" and released webview`],
   [/^已将「(.+?)」切换回网页端模式$/, (_, alias) => `Switched "${alias}" back to web view`],
-  [/^已为「(.+?)」刷新代理会话 IP$/, (_, alias) => `Rotated proxy session IP for "${alias}"`],
-  [/^已切换 Cue 角色：(.+)$/, (_, name) => `Switched Cue role: ${name}`],
   [/^已切换到话题：(.+)$/, (_, title) => `Switched topic: ${title}`],
   [/^已归档并开启新的\s*(.+?)\s*对话$/, (_, name) => `Archived and started a new ${tBackend(name)} chat`],
-  [/^已添加自定义隔离站点「(.+?)」$/, (_, name) => `Added custom site "${name}"`],
-  [/^已删除自定义站点「(.+?)」$/, (_, name) => `Deleted custom site "${name}"`],
   [/^已导出对话记录至下载目录：(.+)$/, (_, file) => `Exported chat to Downloads: ${file}`],
   [/^已导出抓包诊断（(\d+)\s*条请求\/帧，(\d+)\s*条脚本线索）：(.+)$/, (_, r, s, p) => `Exported diagnostics (${r} requests/frames, ${s} script hints): ${p}`],
   [/^Cloudflare 槽位 \[(.+?)\] 连接成功，已检测到云端备份$/, (_, slot) => `Connected to Cloudflare slot [${slot}]; remote backup found`],
@@ -460,7 +417,7 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^GitHub Gist 连接成功，已检测到文件\s*(.+)$/, (_, file) => `Connected to GitHub Gist; found file ${file}`],
   [/^GitHub Gist 连接成功（尚未包含\s*(.+?)，上传后将写入）$/, (_, file) => `Connected to GitHub Gist (${file} not found yet; will create on upload)`],
   [/^GitHub Token 验证通过（(.+?)），首次上传将自动创建私有 Gist$/, (_, login) => `GitHub Token verified (${login}); first upload will create a private Gist`],
-  [/^(打开独立会话页面失败|连接云同步服务失败|页面加载失败|OpenAI 授权失败|拉起系统浏览器完成 Google 授权失败|拉起系统浏览器失败|Hark 授权失败|写入 Cookie 失败|读取账号 Cookie 失败|访问 Windows WebView2 失败|提交账号记录写盘失败|下载更新包失败|网络请求失败|拉取交流群配置失败|加密上传失败|上传到 Cloudflare 槽位失败|上传到 GitHub Gist 失败|上传到 HTTP 端点失败|从 GitHub Gist 拉取失败|从 Cloudflare 槽位拉取失败|从 HTTP 端点拉取失败|构造 WS 请求失败|连接实时同步通道失败|创建媒体缓存目录失败|写入下载媒体失败|序列化增量事件失败|编码增量事件失败|编码加密附件失败|Muse lease-vm 失败|无法创建临时下载目录|代理配置未就绪)[:：]?\s*(.*)$/, (_, prefix, rest) => {
+  [/^(打开独立会话页面失败|连接云同步服务失败|页面加载失败|OpenAI 授权失败|拉起系统浏览器完成 Google 授权失败|拉起系统浏览器失败|写入 Cookie 失败|读取账号 Cookie 失败|访问 Windows WebView2 失败|提交账号记录写盘失败|下载更新包失败|网络请求失败|拉取交流群配置失败|加密上传失败|上传到 Cloudflare 槽位失败|上传到 GitHub Gist 失败|上传到 HTTP 端点失败|从 GitHub Gist 拉取失败|从 Cloudflare 槽位拉取失败|从 HTTP 端点拉取失败|构造 WS 请求失败|连接实时同步通道失败|创建媒体缓存目录失败|写入下载媒体失败|序列化增量事件失败|编码增量事件失败|编码加密附件失败|Muse lease-vm 失败|无法创建临时下载目录)[:：]?\s*(.*)$/, (_, prefix, rest) => {
     const labelMap: Record<string, string> = {
       "打开独立会话页面失败": "Failed to open session",
       "连接云同步服务失败": "Cloud sync connection failed",
@@ -468,14 +425,11 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
       "OpenAI 授权失败": "OpenAI auth failed",
       "拉起系统浏览器完成 Google 授权失败": "Failed to open system browser for Google sign-in",
       "拉起系统浏览器失败": "Failed to open system browser",
-      "Hark 授权失败": "Hark authorization failed",
       "写入 Cookie 失败": "Failed to write cookies",
       "读取账号 Cookie 失败": "Failed to read account cookies",
       "写入本地诊断日志失败": "Failed to export local diagnostic log",
       "日志上报网络失败": "Failed to upload diagnostic report",
       "日志上报失败": "Diagnostic report upload failed",
-      "桌面控制队列等待超时（45秒），当前有其他成员正在操作电脑，请稍后重试或改派云端任务": "Desktop control queue timed out (45s); another member is controlling the computer",
-      "仅账号管理页可以查看控制队列状态": "Only Account Manager can inspect desktop control queue status",
       "访问 Windows WebView2 失败": "Failed to access Windows WebView2",
       "提交账号记录写盘失败": "Failed to save account record",
       "下载更新包失败": "Failed to download update",
@@ -497,13 +451,10 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
       "编码加密附件失败": "Failed to encode encrypted attachment",
       "Muse lease-vm 失败": "Muse lease-vm failed",
       "无法创建临时下载目录": "Failed to create temporary download directory",
-      "代理配置未就绪": "Proxy configuration is not ready",
     };
     const head = labelMap[prefix] ?? "Operation failed";
     return rest ? `${head}: ${tBackend(rest)}` : head;
   }],
-  [/^(?:ChatGPT|Cue) 登录已失效 \(HTTP (\d+)\)$/, (_, code) => `Sign-in expired (HTTP ${code})`],
-  [/^小豆(?:会话|登录态)已失效\s*\(([^)]+)\)$/, (_, code) => `Xiaodou session expired (${code})`],
   [/^(.+?)（HTTP\s*(\d+)）$/, (_, msg, code) => `${tBackend(msg)} (HTTP ${code})`],
   [/^(.+?)\s*\(HTTP\s*(\d+)\)$/, (_, msg, code) => `${tBackend(msg)} (HTTP ${code})`],
   [/^解析上传附件「(.+?)」失败[:：]\s*(.*)$/, (_, name, err) => `Failed to parse attachment "${name}": ${tBackend(err)}`],

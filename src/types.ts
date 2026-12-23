@@ -17,137 +17,16 @@ export interface ProviderInfo {
   homepageUrl: string;
   callbackOrigins: string[];
   verifiedMethods: string[];
-  isCustom?: boolean;
 }
 
-export type CloudSyncProvider =
-  | "webdav"
-  | "http"
-  | "cloudflare"
-  | "github_gist"
-  | "self_hosted";
 
-export interface SelfHostedSyncStatus {
-  connected: boolean;
-  connecting: boolean;
-  latestSeq: number;
-  lastError: string | null;
-}
 
-export interface SelfHostedDeviceInfo {
-  deviceId: string;
-  deviceName: string;
-  platform: string;
-  createdAtMs: number;
-  lastSeenMs: number;
-  current: boolean;
-}
 
-export interface BrowserBridgeConfig {
-  enabled: boolean;
-  port: number;
-  token: string;
-  maxAgentSteps: number;
-  requireApprovalForSensitive: boolean;
-}
 
-export interface BrowserBridgeStatus {
-  supported: boolean;
-  enabled: boolean;
-  running: boolean;
-  port: number;
-  connectedClients: number;
-  lastError: string | null;
-  extensionDir: string | null;
-}
 
-export interface BrowserBridgeUpdateResponse {
-  snapshot: ManagerSnapshot;
-  status: BrowserBridgeStatus;
-}
 
-export type ImChannelKind = "wechat_ilink" | "qq_bot";
-export type ImChannelTargetKind = "group" | "direct";
-export type ImChannelReplyMode = "summary" | "all";
 
-export interface ImChannelConfig {
-  id: string;
-  name: string;
-  kind: ImChannelKind;
-  enabled: boolean;
-  targetKind: ImChannelTargetKind;
-  targetGroupId?: string | null;
-  targetAccount?: AccountKey | null;
-  replyMode: ImChannelReplyMode;
-  allowAllSenders: boolean;
-  allowedSenders: string[];
-  wechatBaseUrl: string;
-  wechatBotToken: string;
-  wechatBotId: string;
-  wechatUserId: string;
-  wechatUpdatesBuf: string;
-  qqAppId: string;
-  qqClientSecret: string;
-  qqSandbox: boolean;
-}
 
-export interface ImChannelRuntimeStatus {
-  id: string;
-  running: boolean;
-  connected: boolean;
-  stateLabel: string;
-  lastError: string | null;
-  lastInboundAtMs: number | null;
-  lastSenderId: string | null;
-  handledCount: number;
-}
-
-export interface ImChannelSaveResponse {
-  snapshot: ManagerSnapshot;
-  statuses: ImChannelRuntimeStatus[];
-}
-
-export interface ImWechatQrStartResult {
-  qrcode: string;
-  qrSvgDataUrl: string;
-  qrcodeUrl: string;
-  baseUrl: string;
-}
-
-export interface ImWechatQrPollResult {
-  status: string;
-  botToken: string | null;
-  botId: string | null;
-  userId: string | null;
-  baseUrl: string | null;
-  message: string | null;
-}
-
-export interface WebDavConfig {
-  provider?: CloudSyncProvider;
-  url: string;
-  username: string;
-  password: string;
-  filename: string;
-  authHeaderName?: string;
-  authToken?: string;
-  gistId?: string;
-  slotId?: string;
-  autoSyncEnabled?: boolean;
-  autoPullOnStartup?: boolean;
-  autoPushOnAuth?: boolean;
-  autoPullOnResume?: boolean;
-  autoPushIntervalMins?: number;
-  autoIncludeProxy?: boolean;
-  autoIncludeFullConfig?: boolean;
-  syncDeviceId?: string;
-  syncEventsCursor?: number;
-  syncRealtimeEnabled?: boolean;
-  syncPassphrase?: string;
-  lastSyncAtMs?: number;
-  lastRemoteExportedAtMs?: number;
-  lastSyncStatus?: string;
-}
 
 export interface DirectChatTopic {
   id: string;
@@ -165,14 +44,6 @@ export interface PromptTemplate {
   content: string;
 }
 
-export interface CustomProviderRecord {
-  id: string;
-  name: string;
-  shortName: string;
-  entryUrl: string;
-  allowedHosts: string[];
-  createdAtMs: number;
-}
 
 export interface NotificationClickTarget {
   kind: "direct" | "group" | "test" | string;
@@ -181,154 +52,28 @@ export interface NotificationClickTarget {
   groupId: string | null;
 }
 
-export interface RelayProxyConfig {
-  enabled: boolean;
-  poolId?: string | null;
-  nodeId?: string | null;
-  manualUrl?: string | null;
-  bypassTun?: boolean;
-  enableIpv6?: boolean;
-}
 
-export type ComputerUseApprovalMode = "always_ask" | "auto_gui_ask_shell" | "auto_all";
 
-export interface ComputerUseSettings {
-  enabled: boolean;
-  approvalMode: ComputerUseApprovalMode;
-  maxSteps: number;
-  appBlocklist: string[];
-  appAllowlist: string[];
-  allowRemoteControl?: boolean;
-  serializeShellAndFile?: boolean;
-  localBrainAgentId?: string | null;
-  localBrainAgentKeys?: string[];
-}
 
-export interface DesktopQueueStatus {
-  busy: boolean;
-  activeTool: string | null;
-  activeCaller: string | null;
-  waitingCount: number;
-}
 
-export interface RemoteHostPresence {
-  deviceId: string;
-  deviceName: string;
-  platform: string;
-  remoteControlEnabled: boolean;
-  hostedAgentIds: string[];
-  lastSeenMs: number;
-}
 
-export interface DesktopPermissionStatus {
-  screenRecording: boolean;
-  accessibility: boolean;
-  platform: string;
-}
 
-export interface DesktopControlProgressPayload {
-  active: boolean;
-  step: number;
-  maxSteps: number;
-  action: string;
-  targetName: string;
-}
 
-export type McpTransportKind = "stdio" | "http";
 
-export interface McpServerConfig {
-  id: string;
-  name: string;
-  enabled: boolean;
-  transport: McpTransportKind;
-  command: string;
-  args: string[];
-  url: string;
-  bearerToken?: string;
-}
 
-export interface LocalMcpServerConfig {
-  enabled: boolean;
-  port: number;
-  token: string;
-}
 
-export interface LocalMcpStatus {
-  supported: boolean;
-  enabled: boolean;
-  running: boolean;
-  port: number;
-  token: string;
-  endpoint: string;
-  lastError?: string | null;
-}
 
-export interface McpDiscoveredToolInfo {
-  name: string;
-  description: string;
-}
 
-export interface McpToolTestResult {
-  ok: boolean;
-  tools: McpDiscoveredToolInfo[];
-  error?: string | null;
-}
 
-export type GatewayRoutingStrategy = "round_robin" | "failover";
 
-export interface LocalGatewayPool {
-  id: string;
-  name: string;
-  modelAlias: string;
-  enabled: boolean;
-  strategy: GatewayRoutingStrategy;
-  accountKeys: string[];
-}
 
-export interface LocalGatewayConfig {
-  enabled: boolean;
-  port: number;
-  allowLan: boolean;
-  apiKey: string;
-  mediaEnabled?: boolean;
-  minAccountIntervalSecs?: number;
-  errorCooldownSecs?: number;
-  pools: LocalGatewayPool[];
-}
 
-export interface LocalGatewayStatus {
-  supported: boolean;
-  enabled: boolean;
-  running: boolean;
-  port: number;
-  allowLan: boolean;
-  apiKey: string;
-  mediaEnabled?: boolean;
-  minAccountIntervalSecs?: number;
-  errorCooldownSecs?: number;
-  coolingAccounts?: number;
-  baseUrl: string;
-  lanUrls: string[];
-  activePools: number;
-  totalRequests: number;
-  lastError?: string | null;
-}
-
-export interface LocalGatewayPoolTestResult {
-  ok: boolean;
-  accountLabel?: string | null;
-  replyPreview?: string | null;
-  latencyMs: number;
-  error?: string | null;
-}
 
 export interface AppSettings {
   minimizeToTray: boolean;
   preventSleep?: boolean;
-  telemetryEnabled?: boolean;
   globalShortcut: string;
   autoApprove: boolean;
-  isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;
   silentSyncIntervalMins: number;
@@ -343,19 +88,8 @@ export interface AppSettings {
   replySoundCustomDataUrl?: string | null;
   notifyOnlyWhenBackground?: boolean;
   aiNoteAccessEnabled?: boolean;
-  relayProxy?: RelayProxyConfig;
-  webdav?: WebDavConfig;
-  browserBridge?: BrowserBridgeConfig;
-  computerUse?: ComputerUseSettings;
-  imChannels?: ImChannelConfig[];
-  mcpServers?: McpServerConfig[];
-  localMcp?: LocalMcpServerConfig;
-  localGateway?: LocalGatewayConfig;
+  localDeviceId?: string;
   providerOrder?: string[];
-  translationEngine?: string;
-  translationTargetLang?: string;
-  translationSecondaryLang?: string;
-  translationMuseUuids?: string[];
 }
 
 export type AppearanceDensity = "comfortable" | "compact";
@@ -381,17 +115,6 @@ export interface AiReplyNotificationPayload {
   windowFocused?: boolean;
 }
 
-export interface ProxyTestResult {
-  ok: boolean;
-  latencyMs: number;
-  statusCode: number | null;
-  targetHost: string;
-  usedProxy: boolean;
-  message: string;
-  exitIp?: string;
-  exitLocation?: string;
-  routeLabel?: string;
-}
 
 export interface QuotaDetail {
   planLabel: string;
@@ -404,39 +127,8 @@ export interface QuotaDetail {
   extraUsedPercent: number | null;
 }
 
-export interface SubscriptionNode {
-  id: string;
-  name: string;
-  protocol: string;
-  server: string;
-  port: number;
-  outbound: unknown;
-  enabled: boolean;
-}
 
-export interface ProxyPool {
-  id: string;
-  name: string;
-  proxies: string[];
-  timezone: string | null;
-  subscriptionUrl?: string | null;
-  nodeFilter?: string | null;
-  subscriptionNodes?: SubscriptionNode[];
-  subscriptionUpdatedAtMs?: number | null;
-  bypassTun?: boolean;
-  dynamicRotating?: boolean;
-}
 
-export interface CueAgentProfile {
-  agentUid: string;
-  sessionUid: string;
-  name: string;
-  description?: string | null;
-  avatarUrl?: string | null;
-  isManus: boolean;
-  isCustom?: boolean;
-  rolePrompt?: string | null;
-}
 
 export interface AccountRecord {
   providerId: ProviderId;
@@ -445,13 +137,6 @@ export interface AccountRecord {
   accountEmail?: string | null;
   createdAtMs: number;
   autoAlias: boolean;
-  proxyUrl: string | null;
-  proxyViaRelay?: boolean;
-  proxyRelayUrl?: string | null;
-  proxySkipSystemProxy?: boolean;
-  proxyPoolId?: string | null;
-  proxyPoolNodeId?: string | null;
-  proxySessionNonce?: string | null;
   timezone: string | null;
   avatarUrl: string | null;
   quotaText: string | null;
@@ -461,8 +146,6 @@ export interface AccountRecord {
   cookieExpiresAtMs: number | null;
   cookieSessionOnly: boolean;
   lightweightChat?: boolean;
-  cueAgents?: CueAgentProfile[];
-  activeCueAgentUid?: string | null;
 }
 
 export interface ConflictItem {
@@ -490,41 +173,12 @@ export interface GroupSharedSkill {
 export interface GroupMemberRole {
   member: AccountKey;
   role: string;
-  cueAgentUid?: string | null;
   workNote?: string;
   workNoteUpdatedAtMs?: number;
 }
 
-export type GroupTaskCardStatus = "todo" | "in_progress" | "blocked" | "done";
 
-export interface TaskDeliverable {
-  id: string;
-  kind: "file" | "image" | "url" | "text" | string;
-  label: string;
-  pathOrUrl: string;
-  fromMember?: AccountKey | null;
-  fromName: string;
-  createdAtMs: number;
-}
 
-export interface GroupTaskCard {
-  id: string;
-  title: string;
-  status: GroupTaskCardStatus;
-  rootUserMsgId?: string | null;
-  currentOwner?: AccountKey | null;
-  currentOwnerName: string;
-  stepLabel: string;
-  hopCount: number;
-  templateId?: string | null;
-  templateStepIndex?: number | null;
-  deliverables?: TaskDeliverable[];
-  lastError?: string | null;
-  createdAtMs: number;
-  updatedAtMs: number;
-  lastNudgedAtMs?: number | null;
-  escalatedAtMs?: number | null;
-}
 
 export interface GroupRelayTemplateStep {
   member: AccountKey;
@@ -541,19 +195,6 @@ export interface GroupRelayTemplate {
   updatedAtMs: number;
 }
 
-export interface GroupAutomationConfig {
-  stallRemindEnabled: boolean;
-  stallRemindMins: number;
-  stallEscalateMins: number;
-  dndEnabled: boolean;
-  dndStart: string;
-  dndEnd: string;
-  dailyReportEnabled: boolean;
-  dailyReportTime: string;
-  dailyReportUseBrain: boolean;
-  dailyReportPushIm: boolean;
-  lastDailyReportDate?: string | null;
-}
 
 export type GroupWorkflowMode = "parallel" | "review" | "a2a_relay" | "commander";
 
@@ -563,50 +204,9 @@ export interface GroupThreadBinding {
   updatedAtMs: number;
 }
 
-export type ExternalAgentKind = "openai_api" | "local_cli";
 
-export interface ExternalAgentRecord {
-  id: string;
-  kind: ExternalAgentKind;
-  name: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  command: string;
-  args: string[];
-  workdir: string | null;
-  createdAtMs: number;
-  providerPreset?: string;
-  supportsVision?: boolean;
-  enableComputerUse?: boolean;
-  hostDeviceId?: string | null;
-  hostDeviceName?: string | null;
-}
 
-export interface SiteAdapterConfig {
-  id: string;
-  name: string;
-  hostPatterns: string[];
-  composerSelectors: string[];
-  sendButtonSelectors: string[];
-  stopButtonSelectors: string[];
-  messageListSelectors: string[];
-  assistantMessageSelectors: string[];
-  newChatSelectors: string[];
-  newChatUrl: string | null;
-  threadUrlPatterns: string[];
-  transientStatusWords: string[];
-  chatApiPatterns: string[];
-  preferEnterSubmit: boolean;
-  asyncAgent?: boolean;
-}
 
-export interface SiteAdaptersSnapshot {
-  adapters: SiteAdapterConfig[];
-  overridePath: string;
-  hasOverrides: boolean;
-  overrideJson: string;
-}
 
 export interface GroupMediaAttachment {
   kind: "image" | "video" | "audio" | "document" | "file" | string;
@@ -709,7 +309,6 @@ export interface GroupChatMessage {
     userMsgId: string;
     kind: "reply" | "a2a_relay" | "commander_plan" | "commander_worker" | "commander_summary";
     submissionUnconfirmed?: boolean;
-    dotReceipt?: object;
     awaitDispatch?: boolean;
     hasDispatch?: boolean;
   };
@@ -731,9 +330,7 @@ export interface GroupChatRecord {
   crossMemberContext?: boolean;
   allowRelayReturn?: boolean;
   maxRevisitsPerMember?: number;
-  taskCards?: GroupTaskCard[];
   relayTemplates?: GroupRelayTemplate[];
-  automation?: GroupAutomationConfig;
 }
 
 export interface NoteRecord {
@@ -747,7 +344,7 @@ export interface NoteRecord {
   updatedAtMs: number;
 }
 
-export interface CueDirectChatRecord {
+export interface DirectChatRecord {
   providerId?: ProviderId | null;
   accountUuid: string;
   threadUrl?: string | null;
@@ -757,40 +354,6 @@ export interface CueDirectChatRecord {
   messages: GroupChatMessage[];
 }
 
-export interface CloudAccountSnapshot {
-  loggedIn: boolean;
-  serverUrl: string;
-  userId: string;
-  username: string;
-  deviceId: string;
-  plan: string;
-  planExpiresAtMs: number;
-  maxDevices: number;
-  loggedInAtMs: number;
-  isOfficial: boolean;
-}
-
-export interface CloudAccountDevicesResponse {
-  username: string;
-  plan: string;
-  planExpiresAtMs: number;
-  maxDevices: number;
-  devices: SelfHostedDeviceInfo[];
-}
-
-export interface ProLicenseStatusSnapshot {
-  enforced: boolean;
-  showProUi?: boolean;
-  active: boolean;
-  mode: "licensed" | "preview" | "locked" | string;
-  deviceId: string;
-  plan?: string | null;
-  subject?: string | null;
-  expiresAtMs?: number | null;
-  features: string[];
-  error?: string | null;
-  policyNotice?: string | null;
-}
 
 export interface AccountPageError {
   providerId: ProviderId;
@@ -818,65 +381,13 @@ export interface ManagerSnapshot {
   groupChats: GroupChatRecord[];
   historyStarts?: Record<string, number>;
   activeGroupId: string | null;
-  externalAgents: ExternalAgentRecord[];
-  cueDirectChats?: CueDirectChatRecord[];
-  proxyPools?: ProxyPool[];
+  directChats?: DirectChatRecord[];
   accountErrors?: AccountPageError[];
-  cueBrowserWaitingUuid?: string | null;
-  harkBrowserWaitingUuid?: string | null;
-  dotBrowserWaitingUuid?: string | null;
-  dotOauthAuthorizeUrl?: string | null;
-  geminiBrowserWaitingUuid?: string | null;
-  officialRelayUrl?: string | null;
-  officialServerUrl?: string | null;
   protocolCaptureEnabled?: boolean;
-  customProviders?: CustomProviderRecord[];
   promptTemplates?: PromptTemplate[];
   notes?: NoteRecord[];
-  selfHostedSyncStatus?: SelfHostedSyncStatus;
   localDeviceId?: string;
   localDeviceName?: string;
-  remoteHosts?: RemoteHostPresence[];
-  remoteControlSyncAllowed?: boolean;
-  cloudAccount?: CloudAccountSnapshot;
-}
-
-export interface UpdateCheckResult {
-  currentVersion: string;
-  latestVersion: string;
-  hasUpdate: boolean;
-  releaseNotes: string;
-  pubDate: string | null;
-  downloadUrl: string | null;
-  sha256: string | null;
-  filename: string | null;
-  size: number | null;
-  releasePageUrl: string;
-  minSupportedVersion?: string | null;
-  minVersionEnforceAtMs?: number | null;
-  minVersionNotice?: string | null;
-  forceUpdateRequired?: boolean;
-  graceUpdateRequired?: boolean;
-  hotUpdateAvailable?: boolean;
-  hotUpdateVersion?: string | null;
-  hotUpdateNotes?: string | null;
-  hotUpdateChangedFiles?: number;
-  hotUpdateTotalFiles?: number;
-  hotUpdateChangedBytes?: number;
-  activeHotVersion?: string | null;
-}
-
-export interface UpdateProgressEvent {
-  stage: string;
-  downloaded: number;
-  total: number | null;
-  percent: number | null;
-  message: string;
-}
-
-export interface InstallUpdateOutcome {
-  status: string;
-  message: string;
 }
 
 export interface DownloadNoticeEvent {
@@ -895,186 +406,13 @@ export interface ExportSyncBundleResponse {
   cookieAccountCount: number;
 }
 
-export interface SponsorItem {
-  id: string;
-  name: string;
-  logoUrl: string;
-  bannerUrl?: string;
-  posterUrl?: string;
-  sidebarImageUrl?: string;
-  mobileBannerUrl?: string;
-  desktopBannerUrl?: string;
-  bannerTone?: "default" | "blue" | "emerald" | "amber" | string;
-  category: string;
-  tagline: string;
-  perks: string[];
-  placements: string[];
-  featured?: boolean;
-  badge?: string;
-  badgeTone?: "accent" | "hot" | "new" | string;
-  couponCode: string;
-  couponNote?: string;
-  platforms?: string[];
-  minVersion?: string;
-  maxVersion?: string;
-  ctaText: string;
-  linkUrl: string;
-  weight: number;
-  durationSec?: number;
-  enabled: boolean;
-  visibility?: "admin_only" | "public" | string;
-  startAtMs: number;
-  endAtMs: number;
-}
-
-export interface SponsorsPayload {
-  enabled: boolean;
-  visibility?: "off" | "admin_only" | "public" | string;
-  previewMode?: boolean;
-  bannerDismissible?: boolean;
-  sidebarLayout?: "carousel" | "dual" | string;
-  carouselIntervalSec?: number;
-  carouselOrder?: "weight" | "manual" | string;
-  entryText: string;
-  entryBadge: string;
-  title: string;
-  subtitle: string;
-  items: SponsorItem[];
-  version: number;
-  updatedAtMs: number;
-}
-
-export interface LotteryPrize {
-  name: string;
-  nameEn?: string;
-  kind: string;
-  value: string;
-  count: number;
-  linkUrl: string;
-}
-
-export interface LotteryRound {
-  id: string;
-  title: string;
-  titleEn?: string;
-  description: string;
-  descriptionEn?: string;
-  prizes: LotteryPrize[];
-  status: string;
-  visibility?: "off" | "admin_only" | "public" | string;
-  requireDevice: boolean;
-  requireEmail: boolean;
-  minAccountAgeHours: number;
-  startAtMs: number;
-  drawAtMs: number;
-  drawnAtMs: number;
-  createdAtMs: number;
-  entryCount: number;
-  winnerCount: number;
-}
-
-export interface LotteryWinPayload {
-  nodeType?: "subscription" | "single" | string;
-  format?: "subscription" | "single" | string;
-  url?: string;
-  region?: string;
-  expireHint?: string;
-  expireNote?: string;
-  platform?: string;
-  username?: string;
-  password?: string;
-  totp?: string;
-  loginUrl?: string;
-  extra?: string;
-  code?: string;
-  redeemUrl?: string;
-  days?: number;
-  newExpiresAtMs?: number;
-  permanent?: boolean;
-  note?: string;
-}
-
-export interface LotteryWinItem {
-  id: string;
-  roundId: string;
-  roundTitle: string;
-  roundTitleEn?: string;
-  prizeName: string;
-  prizeNameEn?: string;
-  prizeKind: string;
-  prizeValue: string;
-  rewardCode: string;
-  linkUrl: string;
-  status: string;
-  payload?: LotteryWinPayload;
-  adminNote?: string;
-  createdAtMs: number;
-  issuedAtMs?: number;
-  claimedAtMs?: number;
-}
-
-export interface LotteryPublicWinner {
-  usernameMasked: string;
-  prizeName: string;
-  prizeNameEn?: string;
-  prizeKind: string;
-}
-
-export interface LotteryCurrentPayload {
-  loggedIn: boolean;
-  previewMode?: boolean;
-  needEmailBind: boolean;
-  unclaimedCount?: number;
-  round: LotteryRound | null;
-  joined: boolean;
-  eligible: boolean;
-  ineligibleReason: string;
-  myWin: LotteryWinItem | null;
-  myWins: LotteryWinItem[];
-  winners: LotteryPublicWinner[];
-}
-
-export interface MyWinsPayload {
-  loggedIn: boolean;
-  unclaimedCount: number;
-  items: LotteryWinItem[];
-}
-
-export interface LotteryJoinResult {
-  roundId: string;
-  joined: boolean;
-  alreadyJoined: boolean;
-  entryCount: number;
-}
-
 export interface SyncImportSummary {
   addedAccounts: number;
   updatedAccounts: number;
   importedCookieAccounts: number;
   skippedCookieAccounts: number;
   mergedGroups: number;
-  mergedExternalAgents: number;
-  mergedProxyPools?: number;
-  mergedMcpServers?: number;
   restoredAppConfig?: boolean;
-}
-
-export interface SpecialThanksItem {
-  name: string;
-  avatarDataUrl?: string | null;
-  note?: string | null;
-}
-
-export interface SpecialThanksInfo {
-  title: string;
-  subtitle: string;
-  footerTip: string;
-  updatedAt?: string | null;
-  qq: SpecialThanksItem[];
-  wechat: SpecialThanksItem[];
-  alipay: SpecialThanksItem[];
-  binance: SpecialThanksItem[];
-  source: string;
 }
 
 export interface ImportSyncBundleResponse {
@@ -1083,8 +421,6 @@ export interface ImportSyncBundleResponse {
 }
 
 export interface LanSyncShareInfo {
-  mode?: "lan" | "relay";
-  relayUrl?: string | null;
   address: string;
   passphrase: string;
   syncUri: string;
@@ -1100,59 +436,7 @@ export interface ScanQrResult {
   cancelled: boolean;
 }
 
-export interface CloudSyncTestResult {
-  ok: boolean;
-  remoteUrl: string;
-  fileExists: boolean;
-  resolvedGistId?: string | null;
-  message: string;
-}
-
-export interface CloudSyncPushResult {
-  remoteUrl: string;
-  resolvedGistId?: string | null;
-  accountCount: number;
-  cookieAccountCount: number;
-  sizeBytes: number;
-}
-
-export interface CloudSyncConfigQrResult {
-  configUri: string;
-  qrSvg: string;
-}
-
-export interface WebDavTestResult {
-  ok: boolean;
-  remoteUrl: string;
-  fileExists: boolean;
-  message: string;
-}
-
-export interface WebDavPushResult {
-  remoteUrl: string;
-  accountCount: number;
-  cookieAccountCount: number;
-  sizeBytes: number;
-}
-
-export interface CommunityQrInfo {
-  title: string;
-  subtitle: string;
-  qrDataUrl: string | null;
-  wechatQrDataUrl: string | null;
-  qr2DataUrl?: string | null;
-  wechatQr2DataUrl?: string | null;
-  wechatId: string;
-  qqGroup2?: string;
-  telegramUrl: string;
-  groupTip: string;
-  githubUrl: string;
-  updatedAt: string | null;
-  source: string;
-}
-
 export interface DiagnosticPreview {
-  reportServerConfigured: boolean;
   platform: string;
   appVersion: string;
   osInfo: string;
@@ -1162,20 +446,10 @@ export interface DiagnosticPreview {
   logsPreview: string;
 }
 
-export interface DiagnosticSubmitResult {
-  reportId: string | null;
-  uploaded: boolean;
+export interface DiagnosticExportResult {
   savedLocalPath: string | null;
   logLines: number;
   byteSize: number;
   message: string;
 }
 
-export interface TurnstilePublicConfig {
-  enabled: boolean;
-  siteKey: string;
-  requireEmailCode: boolean;
-  requireRegister: boolean;
-  serverOrigin: string;
-  widgetBaseUrl: string;
-}

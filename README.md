@@ -1,3 +1,18 @@
+# 双号台（DualDesk）— 个人精简版
+
+> 本项目是基于开源项目 [ldjx7/multi-agent-account-manager](https://github.com/ldjx7/multi-agent-account-manager)（Apache-2.0）修改的个人精简版，仅供 minor 个人在 Windows 上管理自己的两个 Muse 账号。已移除：闭源 Pro、作者服务器/遥测/自动与热更新、赞助福利、桌面控制、本地 MCP、浏览器扩展、微信/QQ 机器人、代理池与分 IP、非 Muse 平台。保留上游 LICENSE 与版权声明；与上游作者无从属关系。以下为上游原始 README，仅作参考，其中功能与下载说明不适用于本精简版。
+
+
+## 双号台构建、安装与数据说明
+
+- **构建方式**：本仓库不发布现成安装包。构建走 GitHub Actions 手动触发：在 fork 仓库的 Actions 页选择 “Build Windows installer (双号台)” 工作流并手动运行（`workflow_dispatch`，不会自动触发）；产物为 Windows x64 NSIS 安装包及同名 `.sha256` 校验文件（artifact 名 `dualdesk-windows-x64-nsis`）。构建前请确认 fork 的 Actions 已按精简说明启用，且工作流文件为本仓库版本。
+- **安装注意**：安装包未做代码签名，Windows SmartScreen 可能提示“未知发布者”，请先核对安装包 SHA-256 与 Actions 构建产物附带的 `.sha256` 一致，再选择“仍要运行”。运行依赖 Microsoft Edge WebView2 Runtime（Windows 10/11 多数已预装；缺失时安装程序/系统会提示安装）。
+- **数据位置**：账号、群聊、笔记与设置保存在本机应用数据目录（`%APPDATA%\com.minor.dualdesk`）下的 `accounts.db`（SQLite，payload 经 Windows DPAPI 按当前用户加密）及各账号 WebView profile（Cookie 登录态）中；首次启动会把该目录 ACL 收紧为仅当前用户。数据不上传任何服务器。
+- **备份说明**：用应用内“多端加密同步 → 加密备份文件”导出 `.maam` 加密备份（AES-256-GCM，口令至少 12 位，含所选账号全部 Cookie 登录态，文件与口令切勿外泄）。口令不保存在本机，遗忘后备份无法恢复。局域网同步口令同样至少 12 位（留空自动生成 16 位临时口令）。
+- **删除账号**：删除账号会清除其 WebView profile/Cookie 与直聊记录，并对数据库做 WAL checkpoint；群聊历史保留（仅移除成员）。
+
+---
+
 # 叠号（Multi-Agent Account Manager）
 
 **简体中文** | [English](README.en.md)
@@ -14,24 +29,6 @@
 
 [快速开始](#3-分钟快速开始) · [核心功能](#核心功能) · [界面预览](#界面预览) · [下载与安装](#下载与安装) · [本地开发](#本地开发)
 
-<!-- SPONSORS:START -->
-## 赞助商
-
-> 以下服务由第三方赞助提供，与叠号无从属或担保关系，请自行甄别。
-
-<table>
-  <tr>
-    <td align="center" width="410">
-      <a href="https://api.diehao.top/r/sp/yund_pro?src=readme" target="_blank" rel="noopener noreferrer"><img src="https://api.diehao.top/sponsors/yund-poster-wide.jpg?v=20261222" alt="YunD.Pro 云巅" width="360" /></a><br />
-      <a href="https://api.diehao.top/r/sp/yund_pro?src=readme" target="_blank" rel="noopener noreferrer"><strong>YunD.Pro 云巅</strong></a> <code>批发低至1元</code> · <a href="https://api.diehao.top/r/sp/yund_pro?src=readme" target="_blank" rel="noopener noreferrer">立即选购 ↗</a><br /><sub>叠号专属 Muse CK 号一键导入，AI 订阅代充 · 成品号 · 邮箱</sub>
-    </td>
-    <td align="center" width="410">
-      <a href="https://api.diehao.top/r/sp/pepeip?src=readme" target="_blank" rel="noopener noreferrer"><img src="https://api.diehao.top/sponsors/pepeip-poster-wide.jpg?v=20261222e" alt="PepeIP" width="360" /></a><br />
-      <a href="https://api.diehao.top/r/sp/pepeip?src=readme" target="_blank" rel="noopener noreferrer"><strong>PepeIP</strong></a> <code>赞助商</code> · <a href="https://api.diehao.top/r/sp/pepeip?src=readme" target="_blank" rel="noopener noreferrer">访问官网 ↗</a><br /><sub>海外原生静态住宅 IP 与跨境业务服务器资源，适用于跨境电商与海外业务环境</sub>
-    </td>
-  </tr>
-</table>
-<!-- SPONSORS:END -->
 
 ## 加入交流群
 

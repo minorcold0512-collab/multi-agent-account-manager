@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-delete-group-relay-template"
+description = "Enables the delete_group_relay_template command without any pre-configured scope."
+commands.allow = ["delete_group_relay_template"]
+
+[[permission]]
+identifier = "deny-delete-group-relay-template"
+description = "Denies the delete_group_relay_template command without any pre-configured scope."
+commands.deny = ["delete_group_relay_template"]

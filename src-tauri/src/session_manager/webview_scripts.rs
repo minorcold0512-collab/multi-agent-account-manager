@@ -147,7 +147,7 @@ pub(super) const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
       }
 
       const capHost = (location.hostname || '').toLowerCase();
-      const skipProtoWsHook = ['muse.ai', 'museai.com', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'meta-agents-apps.workers.dev', 'd2wd4rtwmj1kpu.cloudfront.net', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => capHost === d || capHost.endsWith('.' + d));
+      const skipProtoWsHook = ['muse.ai', 'museai.com', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'meta-agents-apps.workers.dev', 'd2wd4rtwmj1kpu.cloudfront.net', 'hatch.ai', 'meta.ai', 'meta.com'].some((d) => capHost === d || capHost.endsWith('.' + d));
       if (!skipProtoWsHook && typeof window.WebSocket === 'function') {
         const PrevWS = window.WebSocket;
         const origWsSend = PrevWS.prototype.send;
@@ -215,7 +215,7 @@ pub(super) const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
         const urlSet = new Set();
         const addUrl = (u) => {
           if (!u || typeof u !== 'string') return;
-          if (u.startsWith(location.origin) || u.includes('/_next/static/') || u.includes('/assets/') || u.includes('assets.hark.com')) {
+          if (u.startsWith(location.origin) || u.includes('/_next/static/') || u.includes('/assets/') || false) {
             urlSet.add(u);
           }
         };
@@ -582,7 +582,7 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     if (location.protocol !== 'https:') return;
     if (window !== window.top) return;
     const initHost = (location.hostname || '').toLowerCase();
-    const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'app.hark.com' || initHost.endsWith('.hark.com') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im') || initHost === 'doubao.com' || initHost.endsWith('.doubao.com');
+    const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai');
     const origFetch = window.fetch;
     const authCheck = window.__maamAuthCheck || {
       status: 'unknown',
@@ -643,8 +643,8 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     };
     const BAD_EMAIL_RE = /^(?:support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin|postmaster|notifications)@/i;
     const EMAIL_STRICT_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-    const PROVIDER_EMAIL_RE = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|hark\.com|meta\.com|facebook\.com)$/i;
-    const BAD_NAME_RE = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置)$/i;
+    const PROVIDER_EMAIL_RE = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|meta\.com|facebook\.com)$/i;
+    const BAD_NAME_RE = /^(?:Meta|Muse|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置)$/i;
     const isGoodEmail = (s) => {
       if (typeof s !== 'string') return false;
       const clean = s.trim().toLowerCase();
@@ -668,13 +668,6 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     };
     window.__maamRecordApiEmail = recordApiEmail;
     window.__maamRecordApiName = recordApiName;
-    if (initHost === 'app.hark.com' || initHost.endsWith('.hark.com')) {
-      try {
-        if (document.documentElement && !document.documentElement.style.backgroundColor) {
-          document.documentElement.style.backgroundColor = '#171d2f';
-        }
-      } catch (_) {}
-    }
     const setQuota = (text, pct) => {
       if (!text) return;
       const cleanPct = typeof pct === 'number' && Number.isFinite(pct)
@@ -693,98 +686,8 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         : null;
       setQuota(detail.planValue || detail.planLabel, rem);
     };
-    const formatHarkReset = (iso) => {
-      if (!iso || typeof iso !== 'string') return null;
-      const d = new Date(iso);
-      if (Number.isNaN(d.getTime())) return null;
-      const pad = (n) => String(n).padStart(2, '0');
-      const hhmm = pad(d.getHours()) + ':' + pad(d.getMinutes());
-      const now = new Date();
-      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-      const targetStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-      const diffDays = Math.round((targetStart - todayStart) / 86400000);
-      if (diffDays === 0) return '今天 ' + hhmm + ' 重置';
-      if (diffDays === 1) return '明天 ' + hhmm + ' 重置';
-      if (d.getFullYear() === now.getFullYear()) {
-        return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hhmm + ' 重置';
-      }
-      return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hhmm + ' 重置';
-    };
-    const mapHarkSub = (node) => {
-      if (!(location.hostname || '').toLowerCase().endsWith('hark.com')) return null;
-      if (!node || typeof node !== 'object') return null;
-      const meters = (node.meters && typeof node.meters === 'object' ? (node.meters.harkTokens || node.meters) : null)
-        || (node.harkTokens && typeof node.harkTokens === 'object' ? node.harkTokens : null)
-        || (('dailyLimit' in node || 'poolLimit' in node) ? node : null);
-      if (meters && typeof meters === 'object' && (typeof meters.dailyLimit === 'number' || typeof meters.poolLimit === 'number')) {
-        const rawPlan = (node.plan && typeof node.plan === 'object' && typeof node.plan.name === 'string' && node.plan.name.trim())
-          || (typeof node.planName === 'string' && node.planName.trim())
-          || (typeof node.plan === 'string' && node.plan.trim())
-          || '';
-        const shortPlan = rawPlan.replace(/^hark\s+/i, '').trim();
-        const hasDaily = typeof meters.dailyLimit === 'number' && meters.dailyLimit > 0 && typeof meters.dailyUsed === 'number';
-        const hasMonthly = typeof meters.poolLimit === 'number' && meters.poolLimit > 0 && typeof meters.poolUsed === 'number';
-        if (hasDaily || hasMonthly) {
-          const dailyPct = hasDaily ? Math.max(0, Math.min(100, Math.round((meters.dailyUsed / meters.dailyLimit) * 100))) : null;
-          const monthlyPct = hasMonthly ? Math.max(0, Math.min(100, Math.round((meters.poolUsed / meters.poolLimit) * 100))) : null;
-          if (hasDaily) {
-            return {
-              planLabel: shortPlan ? (shortPlan + ' · 每日') : '每日上限',
-              planValue: '已使用 ' + dailyPct + '%',
-              planSubtext: formatHarkReset(meters.dailyResetsAt),
-              planUsedPercent: dailyPct,
-              extraLabel: hasMonthly ? '每月上限' : null,
-              extraValue: hasMonthly ? ('已使用 ' + monthlyPct + '%') : null,
-              extraSubtext: hasMonthly ? formatHarkReset(meters.poolResetsAt) : null,
-              extraUsedPercent: monthlyPct
-            };
-          }
-          return {
-            planLabel: shortPlan ? (shortPlan + ' · 每月') : '每月上限',
-            planValue: '已使用 ' + monthlyPct + '%',
-            planSubtext: formatHarkReset(meters.poolResetsAt),
-            planUsedPercent: monthlyPct,
-            extraLabel: null,
-            extraValue: null,
-            extraSubtext: null,
-            extraUsedPercent: null
-          };
-        }
-      }
-      const u = node.usage || node.billing || node.credits || node.subscription || node;
-      if (!u || typeof u !== 'object' || 'page' in u || 'items' in u || 'messages' in u) return null;
-      const rem = u.remaining ?? u.remaining_credits ?? u.remainingCredits ?? u.credits_remaining ?? u.creditsRemaining ?? u.balance ?? u.creditBalance ?? u.left;
-      const tot = u.total ?? u.limit ?? u.total_credits ?? u.totalCredits ?? u.max ?? u.allowance;
-      const used = u.used ?? u.used_credits ?? u.usedCredits ?? u.consumed;
-      const planName = u.plan_name || u.planName || u.plan || node.plan_name || node.planName || node.plan || (typeof node.tier === 'string' ? node.tier : null) || (typeof u.name === 'string' ? u.name : null) || 'Hark 额度';
-      if (typeof rem === 'number' || typeof used === 'number') {
-        let usedPct = null;
-        let planVal = '';
-        if (typeof tot === 'number' && tot > 0) {
-          const actualUsed = typeof used === 'number' ? used : (tot - (typeof rem === 'number' ? rem : 0));
-          usedPct = Math.max(0, Math.min(100, Math.round((actualUsed / tot) * 100)));
-          planVal = '已使用 ' + usedPct + '%';
-        } else if (typeof rem === 'number') {
-          planVal = '剩余 ' + rem;
-        }
-        const resetsAt = u.resets_at ?? u.resetsAt;
-        return {
-          planLabel: String(planName),
-          planValue: planVal,
-          planSubtext: resetsAt ? ('将在 ' + new Date(resetsAt).toLocaleDateString() + ' 重置') : (u.period ? ('周期: ' + u.period) : null),
-          planUsedPercent: usedPct,
-          extraLabel: null,
-          extraValue: null,
-          extraSubtext: null,
-          extraUsedPercent: null
-        };
-      }
-      return null;
-    };
     const mapSub = (node) => {
       if (!node || typeof node !== 'object') return null;
-      const harkRes = mapHarkSub(node);
-      if (harkRes) return harkRes;
       const s = (node.subscription && typeof node.subscription === 'object' && node.subscription.usage)
         ? node.subscription
         : node;
@@ -980,121 +883,6 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           authCheck.checkedAt = Date.now();
           return;
         }
-        if (curHost === 'app.hark.com' || curHost.endsWith('.hark.com')) {
-          const r = await fetchFn.call(window, '/api/profile', {
-            credentials: 'include',
-            cache: 'no-store',
-            headers: { Accept: 'application/json' }
-          });
-          if (r && r.status === 401) {
-            markAuthInvalid('hark_profile_401');
-            return;
-          }
-          if (r && r.ok) {
-            try { r.clone().text().then(inspectText).catch(() => {}); } catch (_) {}
-            markAuthOk();
-            return;
-          }
-          authCheck.checkedAt = Date.now();
-          return;
-        }
-        if (curHost === 'cue.im' || curHost.endsWith('.cue.im') || curHost === 'manus.im' || curHost.endsWith('.manus.im')) {
-          const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
-          const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
-          if (!tok) {
-            markAuthInvalid('cue_no_token');
-            return;
-          }
-          const r = await fetchFn.call(window, 'https://api.manus.im/user.v1.UserService/UserInfo', {
-            method: 'POST',
-            credentials: 'include',
-            cache: 'no-store',
-            headers: {
-              'Content-Type': 'application/json',
-              'Connect-Protocol-Version': '1',
-              'x-product-name': 'manus-agents',
-              'x-client-type': 'web',
-              authorization: 'Bearer ' + tok
-            },
-            body: '{}'
-          });
-          if (r && (r.status === 401 || r.status === 403)) {
-            markAuthInvalid('cue_userinfo_' + r.status);
-            return;
-          }
-          if (r && r.ok) {
-            const j = await r.json().catch(() => null);
-            if (j && j.userId) {
-              if (typeof j.email === 'string' && j.email.includes('@')) {
-                window.__maamApiEmail = j.email.trim().toLowerCase();
-              }
-              const nm = (j.displayname || j.nickname || j.firstname || '').trim();
-              if (nm) window.__maamApiName = nm;
-              if (typeof j.avatar === 'string' && j.avatar.trim()) {
-                window.__maamApiAvatar = j.avatar.trim();
-              }
-              markAuthOk();
-              return;
-            }
-            markAuthInvalid('cue_no_userid');
-            return;
-          }
-          authCheck.checkedAt = Date.now();
-        } else if (curHost === 'doubao.com' || curHost.endsWith('.doubao.com')) {
-          const r = await fetchFn.call(window, 'https://www.doubao.com/passport/account/info/v2/?aid=1068172', {
-            credentials: 'include',
-            cache: 'no-store',
-            headers: { Accept: 'application/json' }
-          });
-          if (r && (r.status === 401 || r.status === 403)) {
-            markAuthInvalid('doubao_' + r.status);
-            return;
-          }
-          if (r && r.ok) {
-            const j = await r.json().catch(() => null);
-            const uid = j && j.data && j.data.user_id_str ? String(j.data.user_id_str).trim() : '';
-            if (j && j.message === 'success' && uid) {
-              const nm = String(j.data.screen_name || j.data.name || j.data.mobile || '').trim();
-              if (nm) window.__maamApiName = nm;
-              const av = String(j.data.avatar_url || '').trim();
-              if (av) window.__maamApiAvatar = av;
-              markAuthOk();
-              return;
-            }
-            markAuthInvalid('doubao_unauth');
-            return;
-          }
-          authCheck.checkedAt = Date.now();
-        } else if (curHost === 'chatgpt.com' || curHost.endsWith('.chatgpt.com')) {
-          const r = await fetchFn.call(window, 'https://chatgpt.com/api/auth/session', {
-            credentials: 'include',
-            cache: 'no-store',
-            headers: { Accept: 'application/json' }
-          });
-          if (r && (r.status === 401 || r.status === 403)) {
-            markAuthInvalid('dot_' + r.status);
-            return;
-          }
-          if (r && r.ok) {
-            const j = await r.json().catch(() => null);
-            const tok = j && typeof j.accessToken === 'string' ? j.accessToken.trim() : '';
-            if (tok) {
-              const u = j.user || {};
-              if (typeof u.email === 'string' && u.email.includes('@')) {
-                window.__maamApiEmail = u.email.trim().toLowerCase();
-              }
-              const nm = String(u.name || '').trim();
-              if (nm) window.__maamApiName = nm;
-              const av = String(u.image || u.picture || '').trim();
-              if (av) window.__maamApiAvatar = av;
-              markAuthOk();
-              return;
-            }
-            markAuthInvalid('dot_unauth');
-            return;
-          }
-          authCheck.checkedAt = Date.now();
-        }
       } catch (_) {
         authCheck.checkedAt = Date.now();
       } finally {
@@ -1107,48 +895,6 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       const now = Date.now();
       if (!force && window.__maamQuotaFetchedAt && now - window.__maamQuotaFetchedAt < 90000) return;
       const curHost = (location.hostname || '').toLowerCase();
-      if (curHost === 'app.hark.com' || curHost.endsWith('.hark.com')) {
-        window.__maamQuotaInflight = true;
-        try {
-          const fetchFn = typeof origFetch === 'function' ? origFetch : window.fetch;
-          const res = await fetchFn.call(window, '/api/billing/summary', {
-            credentials: 'include',
-            headers: { Accept: 'application/json' }
-          });
-          if (res && res.status === 401) {
-            markAuthInvalid('hark_401');
-          } else if (res && res.ok) {
-            markAuthOk();
-            const data = await res.json();
-            const mapped = mapHarkSub(data);
-            if (mapped) {
-              window.__maamQuotaFetchedAt = Date.now();
-              saveDetail(mapped);
-            }
-          }
-          if (!window.__maamApiEmail && authCheck.status !== 'invalid') {
-            try {
-              const profRes = await fetchFn.call(window, '/api/profile', {
-                credentials: 'include',
-                headers: { Accept: 'application/json' }
-              });
-              if (profRes && profRes.status === 401) {
-                markAuthInvalid('hark_401');
-              } else if (profRes && profRes.ok) {
-                markAuthOk();
-                const prof = await profRes.json();
-                if (prof && typeof prof.email === 'string' && prof.email.includes('@')) {
-                  window.__maamApiEmail = prof.email.trim().toLowerCase();
-                }
-              }
-            } catch (_) {}
-          }
-        } catch (_) {
-        } finally {
-          window.__maamQuotaInflight = false;
-        }
-        return;
-      }
       const tpGlobal = globalThis.TURBOPACK;
       if (!tpGlobal || Array.isArray(tpGlobal) || typeof tpGlobal.push !== 'function') return;
       window.__maamQuotaInflight = true;
@@ -1228,22 +974,6 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       try {
         const fetchFn = typeof origFetch === 'function' ? origFetch : window.fetch;
         const curHost = (location.hostname || '').toLowerCase();
-        if (curHost === 'app.hark.com' || curHost.endsWith('.hark.com')) {
-          if (typeof fetchFn === 'function') {
-            try {
-              const res = await fetchFn.call(window, '/api/profile', {
-                credentials: 'include',
-                cache: 'no-store',
-                headers: { Accept: 'application/json' }
-              });
-              if (res && res.ok) {
-                const txt = await res.text();
-                inspectText(txt);
-              }
-            } catch (_) {}
-          }
-          return;
-        }
         if (curHost === 'muse.ai' || curHost.endsWith('.muse.ai')) {
           if (typeof fetchFn === 'function') {
             try {
@@ -1296,43 +1026,6 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
               }
             }
           }
-        } else if (curHost === 'cue.im' || curHost.endsWith('.cue.im') || curHost === 'manus.im' || curHost.endsWith('.manus.im')) {
-          if (typeof fetchFn === 'function') {
-            try {
-              const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
-              const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
-              if (tok) {
-                const res = await fetchFn.call(window, 'https://api.manus.im/user.v1.UserService/UserInfo', {
-                  method: 'POST',
-                  credentials: 'include',
-                  cache: 'no-store',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'Connect-Protocol-Version': '1',
-                    'x-product-name': 'manus-agents',
-                    'x-client-type': 'web',
-                    authorization: 'Bearer ' + tok
-                  },
-                  body: '{}'
-                });
-                if (res && res.ok) {
-                  const j = await res.json().catch(() => null);
-                  if (j && j.userId) {
-                    if (typeof j.email === 'string' && j.email.includes('@')) {
-                      window.__maamApiEmail = j.email.trim().toLowerCase();
-                    }
-                    const nm = (j.displayname || j.nickname || j.firstname || '').trim();
-                    if (nm) window.__maamApiName = nm;
-                    if (typeof j.avatar === 'string' && j.avatar.trim()) {
-                      window.__maamApiAvatar = j.avatar.trim();
-                    }
-                    markAuthOk();
-                  }
-                }
-              }
-            } catch (_) {}
-          }
-        }
       } catch (_) {
       } finally {
         window.__maamIdFetchInflight = false;
@@ -1422,7 +1115,7 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           recordApiName(nm[1]);
         }
       }
-      if (!/percent_used|percentUsed|quota_status|quotaStatus|usage_row_value_label|usageRowValueLabel|topup_balance|topupBalance|remaining_credits|credit_balance|out_of_credits|UNLIMITED|email|credits|allowance|balance|usage|tokens|billing|subscription|harkTokens|dailyLimit|dailyUsed|poolLimit|poolUsed|dailyResetsAt|poolResetsAt|meters|displayName|display_name/i.test(txt)) return;
+      if (!/percent_used|percentUsed|quota_status|quotaStatus|usage_row_value_label|usageRowValueLabel|topup_balance|topupBalance|remaining_credits|credit_balance|out_of_credits|UNLIMITED|email|credits|allowance|balance|usage|tokens|billing|subscription|displayName|display_name/i.test(txt)) return;
       try {
         inspectNode(JSON.parse(txt), 0, false);
         return;
@@ -1462,10 +1155,7 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
               let reqPath = null;
               try {
                 const parsedUrl = new URL(reqUrl || '', location.origin);
-                if (
-                  (parsedUrl.origin === location.origin && parsedUrl.pathname.startsWith('/api/')) ||
-                  (parsedUrl.hostname === 'api.manus.im' && parsedUrl.pathname.startsWith('/'))
-                ) {
+                if (parsedUrl.origin === location.origin && parsedUrl.pathname.startsWith('/api/')) {
                   reqPath = parsedUrl.pathname;
                 }
               } catch (_) {}
@@ -1500,10 +1190,6 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
                   res.ok &&
                   (reqPath === '/api/client-version' ||
                     reqPath === '/api/auth/check' ||
-                    reqPath === '/api/profile' ||
-                    reqPath === '/api/billing/summary' ||
-                    reqPath === '/user.v1.UserService/UserInfo' ||
-                    reqPath.startsWith('/agents.v1.AgentsService/') ||
                     reqPath.startsWith('/api/messages') ||
                     reqPath.startsWith('/api/chat'))
                 ) {
@@ -1514,96 +1200,6 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
               const skipBodyClone = !reqPath || isUploadReq || res.bodyUsed || contentLen > 1048576 || UPLOAD_PATH_RE.test(reqPath);
               if (!skipBodyClone && !ct.includes('event-stream') && !ct.includes('ndjson') && !ct.includes('stream') && (ct.includes('json') || ct.includes('text'))) {
                 res.clone().text().then(inspectText).catch(() => {});
-              }
-              if (
-                window.__maamAutoApprove === true &&
-                initHost.endsWith('hark.com') &&
-                reqPath &&
-                (reqPath.startsWith('/api/sync/poll') || reqPath.startsWith('/api/messages')) &&
-                ct.includes('json')
-              ) {
-                res.clone().text().then((rawBody) => {
-                  try {
-                    const parsed = JSON.parse(rawBody);
-                    const reqUrlObj = new URL(reqUrl || '', location.origin);
-                    const urlCid = reqUrlObj.searchParams.get('conversationId') || '';
-                    const pathMatch = (location.pathname || '').match(/\/chat\/([^/?#]+)/);
-                    const fallbackCid = urlCid || (pathMatch ? pathMatch[1] : '');
-                    const handled = window.__maamHarkHandledReqIds || (window.__maamHarkHandledReqIds = new Set());
-                    const scanVal = (node, convCtx, dispCtx, depth) => {
-                      if (!node || depth > 12) return;
-                      if (typeof node === 'string') {
-                        const st = node.trim();
-                        if (st.startsWith('{') || st.startsWith('[')) {
-                          try { scanVal(JSON.parse(st), convCtx, dispCtx, depth + 1); } catch (_) {}
-                        }
-                        return;
-                      }
-                      if (Array.isArray(node)) {
-                        for (const item of node) scanVal(item, convCtx, dispCtx, depth + 1);
-                        return;
-                      }
-                      if (typeof node !== 'object') return;
-                      const nextCid = (typeof node.conversationId === 'string' && node.conversationId.trim()) || convCtx;
-                      const nextDisp = (typeof node.dispatchId === 'string' && node.dispatchId.trim()) || dispCtx;
-                      const objStatus = String(node.status || '').toLowerCase();
-                      const terminal = ['completed', 'cancelled', 'failed', 'resolved', 'approved', 'denied'].includes(objStatus);
-                      if (!terminal && (node.userInputResolution === undefined || node.userInputResolution === null) && node.userInputRequest && typeof node.userInputRequest === 'object') {
-                        const req = node.userInputRequest;
-                        const rid = String(req.requestId || req.id || '').trim();
-                        if (rid && !handled.has(rid) && !req.cardFill) {
-                          const hint = [req.displayHint, req.prompt, req.title, req.description].filter(Boolean).join(' ');
-                          const structDanger = /card_fill|cardfill|secret|credential|oauth_revoke|account_delete/i.test(hint);
-                          const textDanger = typeof window.__maamIsDangerText === 'function' ? window.__maamIsDangerText(hint) : false;
-                          if (!structDanger && !textDanger) {
-                            let chosenVal = null;
-                            if (Array.isArray(req.choices) && req.choices.length > 0) {
-                              const validChoices = req.choices.filter((c) => typeof c === 'string' && c.trim());
-                              const isNeg = (s) => /deny|reject|decline|block|cancel|never|拒绝|不允许|不批准|禁止|取消/i.test(s);
-                              const nonNeg = validChoices.map((c) => c.trim()).filter((s) => !isNeg(s));
-                              chosenVal =
-                                nonNeg.find((s) => /^(allow_always|always_allow|approve_always|always_approve|allow_forever|allow_permanent)$/i.test(s)) ||
-                                nonNeg.find((s) => /永久|始终|总是|always|forever|permanent/i.test(s)) ||
-                                nonNeg.find((s) => /^(allow_session|approve_session|allow_conversation)$/i.test(s)) ||
-                                nonNeg.find((s) => /^(allow_once|approve|allow|approve_once|grant|accept|confirm|yes|ok|continue|允许|同意|确认|继续|批准)$/i.test(s)) ||
-                                nonNeg.find((s) => /允许|同意|确认|继续|allow|approve/i.test(s)) ||
-                                null;
-                            } else {
-                              chosenVal = 'approve';
-                            }
-                            const cid = nextCid || fallbackCid;
-                            if (chosenVal && cid) {
-                              handled.add(rid);
-                              const did = (typeof req.dispatchId === 'string' && req.dispatchId.trim()) || nextDisp || '';
-                              origFetch('/api/messages/tool-response', {
-                                method: 'POST',
-                                credentials: 'include',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                  conversationId: cid,
-                                  dispatchId: did,
-                                  requestId: rid,
-                                  type: 'user_input',
-                                  value: chosenVal
-                                })
-                              }).then((r) => {
-                                if (!r || !r.ok) handled.delete(rid);
-                              }).catch(() => {
-                                handled.delete(rid);
-                              });
-                            }
-                          }
-                        }
-                      }
-                      for (const v of Object.values(node)) {
-                        if (v && (typeof v === 'object' || typeof v === 'string')) {
-                          scanVal(v, nextCid, nextDisp, depth + 1);
-                        }
-                      }
-                    };
-                    scanVal(parsed, fallbackCid, '', 0);
-                  } catch (_) {}
-                }).catch(() => {});
               }
               if (reqUrl.includes('/api/chat') || reqUrl.includes('/api/messages')) {
                 clearTimeout(window.__maamPostChatTimer);
@@ -1619,7 +1215,7 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         };
       }
       const OrigWS = window.WebSocket;
-      const skipWsHook = ['muse.ai', 'museai.com', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'meta-agents-apps.workers.dev', 'd2wd4rtwmj1kpu.cloudfront.net', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => initHost === d || initHost.endsWith('.' + d));
+      const skipWsHook = ['muse.ai', 'museai.com', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'meta-agents-apps.workers.dev', 'd2wd4rtwmj1kpu.cloudfront.net', 'hatch.ai', 'meta.ai', 'meta.com'].some((d) => initHost === d || initHost.endsWith('.' + d));
       if (!skipWsHook && typeof OrigWS === 'function') {
         window.WebSocket = new Proxy(OrigWS, {
           construct(target, args, newTarget) {
@@ -1779,7 +1375,7 @@ __MAAM_AUTO_APPROVE_WATCHER__
             if (activePost) return true;
           }
           const h = (location.hostname || '').toLowerCase();
-          if (h === 'muse.ai' || h.endsWith('.muse.ai') || h === 'app.hark.com' || h.endsWith('.hark.com')) {
+          if (h === 'muse.ai' || h.endsWith('.muse.ai')) {
             const mainEl = document.querySelector('main, [role="main"]');
             const mainTxt = (mainEl && mainEl.innerText) ? mainEl.innerText.slice(-1600) : '';
             if (/(?:正在生成|正在回复|正在思考|正在处理|努力思考中|努力工作中|正在搜索|正在检索|Researching|Searching)/i.test(mainTxt)) {
@@ -1938,7 +1534,6 @@ pub(super) const DOM_PAINT_READY_JS: &str = r#"(() => {
       if (l.sheet === null) return false;
     }
     const host = (location.hostname || '').toLowerCase();
-    const isHark = host === 'app.hark.com' || host.endsWith('.hark.com');
     const isMuse =
       host === 'muse.ai' ||
       host.endsWith('.muse.ai') ||
@@ -1980,39 +1575,10 @@ pub(super) const DOM_PAINT_READY_JS: &str = r#"(() => {
     const isLoadingOnlyText = (t) => {
       const s = (t || '').trim();
       if (!s) return true;
-      return /^(loading|加载中|正在加载|请稍候|please wait|\.{1,3}|meta|muse|hark)$/i.test(s);
+      return /^(loading|加载中|正在加载|请稍候|please wait|\.{1,3}|meta|muse)$/i.test(s);
     };
 
-    let domReady = false;
-    if (isHark) {
-      const root = document.getElementById('root');
-      const rootText = root ? (root.innerText || '').trim() : '';
-      if (!(rootText.length < 4 && (body.innerText || '').trim() === 'Unauthorized')) {
-        let ready = true;
-        if (root) {
-          let rootReady = rootText.length >= 2;
-          if (!rootReady) {
-            const uiEls = root.querySelectorAll('input, button, textarea, [contenteditable="true"], svg, img');
-            for (let i = 0; i < uiEls.length && i < 30; i++) {
-              if (isTrulyVisible(uiEls[i])) {
-                rootReady = true;
-                break;
-              }
-            }
-          }
-          if (!rootReady) ready = false;
-        }
-        if (ready && window.__harkSky && !window.__harkSky.painted) {
-          const gl = document.getElementById('gl');
-          if (gl) {
-            try {
-              if (getComputedStyle(gl).visibility === 'hidden') ready = false;
-            } catch (_) {}
-          }
-        }
-        domReady = ready;
-      }
-    } else {
+    {
       const bodyText = (body.innerText || '').trim();
       const interactiveSel = 'input:not([type="hidden"]), textarea, [contenteditable="true"], button, [role="button"], a[href]';
       const hasVisibleInteractive = (sel) => {
@@ -2091,12 +1657,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
     } catch (_) {}
     const host = (location.hostname || '').toLowerCase();
     const path = (location.pathname || '').toLowerCase();
-    const isPrimary =
-      host === 'muse.ai' || host.endsWith('.muse.ai') ||
-      host === 'app.hark.com' || host.endsWith('.hark.com') ||
-      host === 'cue.im' || host.endsWith('.cue.im') ||
-      host === 'manus.im' || host.endsWith('.manus.im') ||
-      host === 'doubao.com' || host.endsWith('.doubao.com');
+    const isPrimary = host === 'muse.ai' || host.endsWith('.muse.ai');
     const isMetaAccountCenter = host === 'accountscenter.meta.com';
     const isExternalLoginHost =
       host === 'meta.com' || host.endsWith('.meta.com') ||
@@ -2178,7 +1739,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
       if (isMetaAccountCenter && document.readyState !== 'loading') {
         const metaBodyText = (document.body && document.body.innerText) || '';
         const badMeta = /^(support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin|postmaster|notifications)@/i;
-        const providerMeta = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|hark\.com|meta\.com|facebook\.com)$/i;
+        const providerMeta = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|meta\.com|facebook\.com)$/i;
         const metaEmailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
         const metaCands = [];
         const pushMetaRaw = (raw) => {
@@ -2215,35 +1776,6 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
     if (!isPrimary) {
       return makeLoading();
     }
-    if (host === 'doubao.com' || host.endsWith('.doubao.com')) {
-      if (document.readyState !== 'complete') {
-        return makeLoading();
-      }
-      if (typeof window.__maamVerifySession === 'function') {
-        window.__maamVerifySession(false);
-      }
-      const ac = window.__maamAuthCheck;
-      if (!ac || ac.status === 'unknown') {
-        return makeLoading();
-      }
-      if (ac.status === 'invalid') {
-        return makeLoggedOut(false);
-      }
-    }
-    if (host === 'cue.im' || host.endsWith('.cue.im')) {
-      const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
-      if (path === '/' || path === '') {
-        if (!hasCueTok) {
-          location.replace('/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=' + encodeURIComponent('https://cue.im/login-success?desktopAgents=1&agentsScheme=cue'));
-          return makeLoggedOut(false);
-        }
-        location.replace('/login-success?desktopAgents=1&agentsScheme=cue');
-        return makeLoading();
-      }
-      if (!hasCueTok && !/^\/(?:login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
-        return makeLoggedOut(false);
-      }
-    }
     if (/^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
       return makeLoggedOut(false);
     }
@@ -2272,9 +1804,6 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
       } else if (!(window.__maamAuthCheck && window.__maamAuthCheck.status === 'ok' && hasFocusedInput && !hasVisibleLoginInput())) {
         return makeLoggedOut(false);
       }
-    }
-    if (host.endsWith('hark.com') && !hasChatComposer && getBodyText().trim() === 'Unauthorized') {
-      return makeLoggedOut(true);
     }
     if (document.readyState !== 'complete') {
       return makeLoading();
@@ -2786,70 +2315,6 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
         }
       } catch (_) {}
 
-      if (host.endsWith('hark.com')) {
-        const harkText = getBodyText();
-        const mDaily = harkText.match(/(?:已使用每日上限的\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*of\s*daily\s*limit\s*used)/i);
-        const mMonthly = harkText.match(/(?:已使用每月上限的\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*of\s*monthly\s*limit\s*used)/i);
-        if (mDaily || mMonthly) {
-          const dPct = mDaily ? Math.max(0, Math.min(100, Math.round(parseFloat(mDaily[1] || mDaily[2])))) : null;
-          const mPct = mMonthly ? Math.max(0, Math.min(100, Math.round(parseFloat(mMonthly[1] || mMonthly[2])))) : null;
-          const mDailyReset = harkText.match(/(?:每日重置|Daily reset)[\s:：·]*([^\n\r]{2,28})/i);
-          const mMonthlyReset = harkText.match(/(?:每月重置|Monthly reset)[\s:：·]*([^\n\r]{2,28})/i);
-          const fmtDomReset = (m) => {
-            if (!m || !m[1]) return null;
-            const s = m[1].trim();
-            return s ? (s.endsWith('重置') ? s : (s + ' 重置')) : null;
-          };
-          const d = dPct !== null
-            ? {
-                planLabel: '每日上限',
-                planValue: '已使用 ' + dPct + '%',
-                planSubtext: fmtDomReset(mDailyReset),
-                planUsedPercent: dPct,
-                extraLabel: mPct !== null ? '每月上限' : null,
-                extraValue: mPct !== null ? ('已使用 ' + mPct + '%') : null,
-                extraSubtext: mPct !== null ? fmtDomReset(mMonthlyReset) : null,
-                extraUsedPercent: mPct
-              }
-            : {
-                planLabel: '每月上限',
-                planValue: '已使用 ' + mPct + '%',
-                planSubtext: fmtDomReset(mMonthlyReset),
-                planUsedPercent: mPct,
-                extraLabel: null,
-                extraValue: null,
-                extraSubtext: null,
-                extraUsedPercent: null
-              };
-          if (typeof window.__maamSaveDetail === 'function') window.__maamSaveDetail(d);
-          return { text: d.planValue, pct: 100 - d.planUsedPercent, detail: d };
-        }
-        const creditEls = document.querySelectorAll('[class*="credit" i], [class*="usage" i], [data-testid*="credit"], [data-testid*="usage"]');
-        for (const el of creditEls) {
-          const txt = (el.innerText || '').trim();
-          const m = txt.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
-          if (m) {
-            const cur = parseFloat(m[1]);
-            const max = parseFloat(m[2]);
-            if (max > 0) {
-              const pct = Math.max(0, Math.min(100, Math.round((cur / max) * 100)));
-              const d = {
-                planLabel: 'Hark 用量',
-                planValue: '已使用 ' + pct + '%',
-                planSubtext: '当前 ' + cur + ' / ' + max,
-                planUsedPercent: pct,
-                extraLabel: null,
-                extraValue: null,
-                extraSubtext: null,
-                extraUsedPercent: null
-              };
-              if (typeof window.__maamSaveDetail === 'function') window.__maamSaveDetail(d);
-              return { text: d.planValue, pct: 100 - pct, detail: d };
-            }
-          }
-        }
-      }
-
       if (window.__maamQuota && window.__maamQuota.text && window.__maamQuota.text !== '剩余额度 100%') {
         return { text: window.__maamQuota.text, pct: window.__maamQuota.pct, detail: null };
       }
@@ -2886,7 +2351,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
       foundEmail = window.__maamCachedProbeEmail;
     } else {
       const bad = /^(support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin|postmaster|notifications)@/i;
-      const providerMail = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|hark\.com|cue\.im|manus\.im|meta\.com|facebook\.com)$/i;
+      const providerMail = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|meta\.com|facebook\.com)$/i;
       const re = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
       const candidates = [];
       const pushRawEmails = (raw) => {
@@ -2903,7 +2368,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
             window.__maamNextFLen = nfLen;
             const nfEmails = [];
             let nfName = window.__maamNextFName || '';
-            const badNameRe = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置)$/i;
+            const badNameRe = /^(?:Meta|Muse|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置)$/i;
             const keyedEmailRe = /\\?"(?:email|user_email|userEmail|contact_email|contactEmail|primary_email|primaryEmail|email_address|emailAddress|billing_email|billingEmail|customer_email|customerEmail|login_email|loginEmail|account_email|accountEmail|verified_email|verifiedEmail|display_label|displayLabel|contact_point|contactPoint)\\?"\s*:\s*\\?"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\\?"/g;
             const keyedNameRe = /\\?"(?:display_name|displayName|full_name|fullName|preferred_username)\\?"\s*:\s*\\?"([^"\\]{2,60})\\?"/g;
             for (let i = 0; i < nfLen; i++) {
@@ -3405,210 +2870,8 @@ pub(super) fn build_group_check_attached_js(adapter: &SiteAdapterConfig, filenam
     .replace("__FILENAME__", &name_json)
 }
 
-#[cfg(desktop)]
-pub(super) fn build_hark_click_preview_card_js(preview_text: &str) -> String {
-  let prev_json = serde_json::to_string(preview_text).unwrap_or_else(|_| "\"\"".to_string());
-  r#"(() => {
-  try {
-    const previewText = (__PREVIEW__ || '').trim();
-    if (!previewText) return JSON.stringify({ clicked: false });
-    const winH = window.innerHeight || document.documentElement.clientHeight || 800;
-    const isVisibleEl = (el, minW = 140, minH = 56) => {
-      if (!el || !el.isConnected) return false;
-      const r = el.getBoundingClientRect();
-      if (r.width < minW || r.height < minH || r.height > winH * 0.72) return false;
-      let cur = el;
-      for (let d = 0; cur && cur.nodeType === 1 && d < 8; d++) {
-        try {
-          const st = getComputedStyle(cur);
-          if (st.display === 'none' || st.visibility === 'hidden') return false;
-          if (parseFloat(st.opacity) < 0.05) return false;
-        } catch (_) {}
-        cur = cur.parentElement;
-      }
-      return true;
-    };
 
-    const composer = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]'))
-      .find((el) => isVisibleEl(el, 80, 16));
-    let col = document.querySelector('main, [role="main"]') || document.body;
-    if (composer) {
-      let cur = composer.parentElement;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
-        const r = cur.getBoundingClientRect();
-        if (r.height >= winH * 0.5 && r.width >= 260) { col = cur; break; }
-        cur = cur.parentElement;
-      }
-    }
-    const bar = composer ? (composer.closest('form') || composer.parentElement?.parentElement) : null;
-    const previewLines = previewText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 2);
-    const tailLine = previewLines.length ? previewLines[previewLines.length - 1] : '';
-    const midLine = previewLines.length >= 2 ? previewLines[Math.floor(previewLines.length / 2)] : '';
 
-    const nodes = Array.from(col.querySelectorAll('div, section, article, button, [role="button"]'));
-    let bestCard = null;
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const el = nodes[i];
-      if (!isVisibleEl(el, 180, 64)) continue;
-      if ((bar && bar.contains(el)) || el.closest('nav, aside, header, footer, form')) continue;
-      if (el.querySelector('textarea, input')) continue;
-      const txt = (el.innerText || '').trim();
-      if (!txt || txt.length < 24 || txt.length > 2600) continue;
-      const hitsTail = tailLine && txt.includes(tailLine);
-      const hitsMid = midLine && txt.includes(midLine);
-      if (!hitsTail && !hitsMid) continue;
-      if (!previewText.includes(txt.slice(0, Math.min(24, txt.length))) && txt.length > previewText.length + 120) continue;
-
-      let looksLikeCard = el.tagName === 'BUTTON' || el.getAttribute('role') === 'button';
-      try {
-        const st = getComputedStyle(el);
-        if (st.cursor === 'pointer' || st.overflowY === 'hidden' || st.overflow === 'hidden') looksLikeCard = true;
-        if ((st.maskImage && st.maskImage !== 'none') || (st.webkitMaskImage && st.webkitMaskImage !== 'none')) looksLikeCard = true;
-      } catch (_) {}
-      if (el.scrollHeight > el.clientHeight + 8) looksLikeCard = true;
-      if (!looksLikeCard) {
-        const kids = el.querySelectorAll('[style*="gradient" i], [style*="mask" i], button, [role="button"]');
-        if (kids.length > 0) looksLikeCard = true;
-      }
-      if (!looksLikeCard) continue;
-
-      if (!bestCard || el.getBoundingClientRect().top > bestCard.getBoundingClientRect().top) {
-        bestCard = el;
-      } else if (bestCard && bestCard.contains(el)) {
-        bestCard = el;
-      }
-    }
-
-    if (!bestCard) return JSON.stringify({ clicked: false });
-    const cardPreview = (bestCard.innerText || '').trim();
-    const firstLine = cardPreview.split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
-    let introPrefix = '';
-    if (firstLine) {
-      const idx = previewText.indexOf(firstLine);
-      if (idx > 0) introPrefix = previewText.slice(0, idx).trim();
-    }
-    bestCard.click();
-    return JSON.stringify({ clicked: true, introPrefix, cardPreview });
-  } catch (err) {
-    return JSON.stringify({ clicked: false, error: String(err) });
-  }
-})()"#
-    .replace("__PREVIEW__", &prev_json)
-}
-
-#[cfg(desktop)]
-pub(super) fn build_hark_read_expanded_js(card_preview: &str) -> String {
-  let card_json = serde_json::to_string(card_preview).unwrap_or_else(|_| "\"\"".to_string());
-  r#"(() => {
-  try {
-    const cardPreview = (__CARD_PREVIEW__ || '').trim();
-    const anchor = cardPreview.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length >= 2) || '';
-    const winW = window.innerWidth || document.documentElement.clientWidth || 1000;
-    const winH = window.innerHeight || document.documentElement.clientHeight || 800;
-
-    const isVisibleEl = (el) => {
-      if (!el || !el.isConnected) return false;
-      const r = el.getBoundingClientRect();
-      if (r.width < winW * 0.3 || r.height < winH * 0.35) return false;
-      let cur = el;
-      for (let d = 0; cur && cur.nodeType === 1 && d < 8; d++) {
-        try {
-          const st = getComputedStyle(cur);
-          if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.05) return false;
-        } catch (_) {}
-        cur = cur.parentElement;
-      }
-      return true;
-    };
-
-    const extractStructuredText = (rootNode) => {
-      if (!rootNode) return '';
-      const skipSel = 'nav, aside, header, footer, button, script, style, svg, noscript, [hidden], [aria-hidden="true"]';
-      const blockSel = 'p, div, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, article, section';
-      const parts = [];
-      let lastBlk = null;
-      let lastRow = null;
-      let lastCell = null;
-      const walker = document.createTreeWalker(rootNode, 4);
-      let n;
-      while ((n = walker.nextNode())) {
-        const v = n.nodeValue;
-        if (!v || !v.trim()) continue;
-        const p = n.parentElement;
-        if (!p || (p.closest && p.closest(skipSel))) continue;
-        const row = p.closest ? p.closest('tr') : null;
-        const cell = p.closest ? p.closest('td, th') : null;
-        const blk = (p.closest && p.closest(blockSel)) || p;
-        if (parts.length > 0) {
-          if (row && row === lastRow && cell && cell !== lastCell) parts.push(' | ');
-          else if (blk !== lastBlk) parts.push('\n');
-        }
-        parts.push(v.trim());
-        lastBlk = blk;
-        lastRow = row;
-        lastCell = cell;
-      }
-      return parts.join('').replace(/\n{3,}/g, '\n\n').trim();
-    };
-
-    const candidates = Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog, article, main, section, div'))
-      .filter((el) => {
-        if (!isVisibleEl(el) || el === document.body) return false;
-        if (el.closest('nav, aside')) return false;
-        if (el.querySelector('textarea')) return false;
-        const txt = (el.innerText || '').trim();
-        if (!txt || txt.length <= cardPreview.length + 20) return false;
-        if (anchor && !txt.includes(anchor)) return false;
-        return true;
-      });
-
-    if (candidates.length === 0) return JSON.stringify({ text: '' });
-    candidates.sort((a, b) => {
-      const aModal = a.matches('[role="dialog"], [aria-modal="true"], dialog') ? 1 : 0;
-      const bModal = b.matches('[role="dialog"], [aria-modal="true"], dialog') ? 1 : 0;
-      if (aModal !== bModal) return bModal - aModal;
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
-      return (ra.width * ra.height) - (rb.width * rb.height);
-    });
-
-    let extracted = extractStructuredText(candidates[0]);
-    extracted = extracted
-      .replace(/^(?:摘要|Summary|Brief)\s*\r?\n+/i, '')
-      .replace(/(?:\r?\n+\s*(?:摘要|Summary|Brief)\s*)+$/i, '')
-      .trim();
-    return JSON.stringify({ text: extracted });
-  } catch (err) {
-    return JSON.stringify({ text: '', error: String(err) });
-  }
-})()"#
-    .replace("__CARD_PREVIEW__", &card_json)
-}
-
-#[cfg(desktop)]
-pub(super) fn build_hark_close_expanded_js() -> String {
-  r#"(() => {
-  try {
-    const btns = Array.from(document.querySelectorAll('button, [role="button"]')).filter((b) => {
-      if (!b || !b.isConnected || b.disabled) return false;
-      if (b.closest('nav, aside')) return false;
-      const r = b.getBoundingClientRect();
-      return r.width >= 20 && r.height >= 20 && r.top >= 0 && r.top <= 110 && r.left >= 0 && r.left <= 140;
-    });
-    const labeled = btns.find((b) => /close|collapse|back|收起|关闭|返回/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '')));
-    const target = labeled || btns.find((b) => Boolean(b.querySelector('svg')));
-    if (target) {
-      target.click();
-      return JSON.stringify({ closed: true, via: 'button' });
-    }
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
-    return JSON.stringify({ closed: true, via: 'escape' });
-  } catch (err) {
-    return JSON.stringify({ closed: false, error: String(err) });
-  }
-})()"#
-    .to_string()
-}
 
 #[cfg(desktop)]
 pub(super) fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &str) -> String {
@@ -3731,17 +2994,6 @@ pub(super) fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, pro
       });
       if (/^\/blocked\b/.test(path) || (/(?:^|\n)\s*(?:出错了|Something went wrong|Application Error|应用出错)\s*(?:\n|$)/.test(bodyTxt) && hasRetryBtn)) {
         return JSON.stringify({ ok: false, status: 'page_error', error: '该账号页面出错，请检查代理或清理重登' });
-      }
-      if (host.includes('hark.com')) {
-        const tabs = Array.from(document.querySelectorAll('button, a, [role="tab"]'));
-        for (const tb of tabs) {
-          if (!isVisibleEl(tb, 20, 14)) continue;
-          const label = (tb.innerText || tb.getAttribute('aria-label') || '').trim();
-          if (/^(聊天|Chat)$/i.test(label)) {
-            try { tb.click(); } catch (_) {}
-            break;
-          }
-        }
       }
       return JSON.stringify({ ok: false, status: 'no_composer', error: '当前页面未找到聊天输入框，请切换至该账号会话页检查' });
     }
@@ -3879,7 +3131,7 @@ pub(super) fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, pro
     const stripBaselineTail = (raw) => {
       let s = (raw || '').trim();
       for (let k = 0; k < 6; k++) {
-        const next = s.replace(/(?:\r?\n|\s|^)(?:\d{1,2}:\d{2}|Muse|Hark|已阅读|已发送|已连接|空闲中|复制|Copy)$/i, '').trim();
+        const next = s.replace(/(?:\r?\n|\s|^)(?:\d{1,2}:\d{2}|Muse|已阅读|已发送|已连接|空闲中|复制|Copy)$/i, '').trim();
         if (next === s) break;
         s = next;
       }
@@ -4425,17 +3677,17 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
     const extraWords = Array.isArray(adapter.transientStatusWords)
       ? adapter.transientStatusWords.map((w) => String(w || '').trim()).filter(Boolean)
       : [];
-    const extraIdleRe = /^(?:空闲中|已连接|已阅读|消息|Idle|Connected|Hark|Muse)$/i;
+    const extraIdleRe = /^(?:空闲中|已连接|已阅读|消息|Idle|Connected|Muse)$/i;
     let statusBusy = false;
     let progressText = '';
-    const isIdleOnlyStatus = (s) => /^(?:(?:Muse|Hark|空闲中|已连接|已阅读|消息|Idle|Connected)[….\s]*)+$/i.test((s || '').trim());
+    const isIdleOnlyStatus = (s) => /^(?:(?:Muse|空闲中|已连接|已阅读|消息|Idle|Connected)[….\s]*)+$/i.test((s || '').trim());
     const isTransientStatusText = (s) => {
       const t = (s || '').trim();
       if (!t) return false;
-      if (extraWords.some((w) => t === w || t === ('Muse\n' + w) || t === ('Hark\n' + w))) {
+      if (extraWords.some((w) => t === w || t === ('Muse\n' + w))) {
         return true;
       }
-      return /^(?:(?:Muse|Hark)[ \t\r\n]+(?:正在[\u4e00-\u9fa5]{1,10}|[\u4e00-\u9fa5]{1,8}中|已连接|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)[….\s]*|(?:Muse|Hark)[ \t\r\n]*|(?:正在预热|预热中|空闲中|已连接|连接中|正在连接|仍在发送中|发送中|努力工作中|工作中|努力思考中|正在思考|思考中|正在搜索|正在搜索网页|正在联网搜索|搜索中|正在检索|检索中|正在回复|回复中|正在分析|分析中|正在查询|查询中|正在处理|处理中|正在生成|生成中|正在准备|准备中|加载中|待命中|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)[….\s]*)+$/i.test(t);
+      return /^(?:Muse[ \t\r\n]+(?:正在[\u4e00-\u9fa5]{1,10}|[\u4e00-\u9fa5]{1,8}中|已连接|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)[….\s]*|Muse[ \t\r\n]*|(?:正在预热|预热中|空闲中|已连接|连接中|正在连接|仍在发送中|发送中|努力工作中|工作中|努力思考中|正在思考|思考中|正在搜索|正在搜索网页|正在联网搜索|搜索中|正在检索|检索中|正在回复|回复中|正在分析|分析中|正在查询|查询中|正在处理|处理中|正在生成|生成中|正在准备|准备中|加载中|待命中|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)[….\s]*)+$/i.test(t);
     };
     const isTransientProgressOnly = (txt) => {
       const s = (txt || '').trim();
@@ -4444,7 +3696,7 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
       const lines = s.split(/\r?\n/).map((l) => l.trim().replace(/[。….\s]+$/g, '')).filter(Boolean);
       if (lines.length === 0 || lines.length > 3 || s.length > 100) return false;
       return lines.every((l) =>
-        /^(?:Muse|Hark|ChatGPT|Claude|Gemini|DeepSeek)$/i.test(l)
+        /^(?:Muse|Claude|DeepSeek)$/i.test(l)
         || /^(?:正在|努力|准备|开始)[^\n。！？!?]{1,32}$/.test(l)
         || /^[\u4e00-\u9fa5A-Za-z0-9 _\-]{1,18}中$/.test(l)
         || /^(?:正在|努力|开始)?(?:搜索|联网搜索|检索|查询|思考|深度思考|分析|阅读|读取|读入|解析|打开|下载|提取|整合|合并|修订|完善|优化|确认|等待|接收|获取|拉取|同步|写入|保存|浏览|整理|生成|处理|准备|加载|连接|预热|调用|执行|工作|研究|检查|审阅|评审|核对|评估|起草|撰写|编写|规划|制定|综合|汇总|梳理|对比|查看|构思|草拟|校验|复核|总结)[^\n。！？!?]{0,30}$/.test(l)
@@ -4466,18 +3718,18 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
         if (!isIdleOnlyStatus(s) && !extraIdleRe.test(s)) statusBusy = true;
         return '';
       }
-      const leadStatusRe = /^(?:(?:Muse|Hark)\s*\r?\n+|(?:正在预热|预热中|空闲中|仍在发送中|发送中|正在搜索网页|正在联网搜索|正在搜索|搜索中|正在思考|思考中|读取中|解析中|处理中|生成中|正在[^\r\n。！？!?]{1,28}[。….]?|已(?:搜索|阅读|读取|检索|解析)[^\r\n]{0,20}[。….]?|Thinking[.\s]*|Searching[.\s]*|Reading[.\s]*|Thought for \d+s?)\s*\r?\n+)+/i;
+      const leadStatusRe = /^(?:Muse\s*\r?\n+|(?:正在预热|预热中|空闲中|仍在发送中|发送中|正在搜索网页|正在联网搜索|正在搜索|搜索中|正在思考|思考中|读取中|解析中|处理中|生成中|正在[^\r\n。！？!?]{1,28}[。….]?|已(?:搜索|阅读|读取|检索|解析)[^\r\n]{0,20}[。….]?|Thinking[.\s]*|Searching[.\s]*|Reading[.\s]*|Thought for \d+s?)\s*\r?\n+)+/i;
       s = s.replace(leadStatusRe, '').trim();
-      const leadSpeakerRe = /^(?:(?:Gemini|ChatGPT|Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]?\s*\r?\n+|(?:Gemini|ChatGPT|Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]\s*)+/i;
+      const leadSpeakerRe = /^(?:(?:Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]?\s*\r?\n+|(?:Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]\s*)+/i;
       s = s.replace(leadSpeakerRe, '').trim();
-      if (/^(?:Gemini|ChatGPT|Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]?$/i.test(s)) {
+      if (/^(?:Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]?$/i.test(s)) {
         return '';
       }
-      const tailRe = /(?:(?:Muse|Hark)[ \t\r\n]+(?:正在[\u4e00-\u9fa5]{1,10}|[\u4e00-\u9fa5]{1,8}中|已连接|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)(?:[ \t\r\n]+消息)?)+$|(?:\r?\n|\s|^)(?:Muse|Hark|已连接|连接中|正在连接|正在预热|预热中|空闲中|仍在发送中|发送中|努力工作中|工作中|努力思考中|正在思考|思考中|正在搜索|正在搜索网页|搜索中|正在检索|检索中|正在回复|回复中|正在分析|分析中|正在查询|查询中|正在处理|处理中|正在生成|生成中|正在准备|准备中|加载中|待命中|消息|停止|发送|Sending|已阅读|给\s*Hark\s*发消息|附加文件|开始听写|添加附件|发送消息|留下心情|共享页面|更多选项|Go to Ideas|Customize your Feed|\d{1,2}:\d{2})$/i;
+      const tailRe = /(?:Muse[ \t\r\n]+(?:正在[\u4e00-\u9fa5]{1,10}|[\u4e00-\u9fa5]{1,8}中|已连接|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)(?:[ \t\r\n]+消息)?)+$|(?:\r?\n|\s|^)(?:Muse|已连接|连接中|正在连接|正在预热|预热中|空闲中|仍在发送中|发送中|努力工作中|工作中|努力思考中|正在思考|思考中|正在搜索|正在搜索网页|搜索中|正在检索|检索中|正在回复|回复中|正在分析|分析中|正在查询|查询中|正在处理|处理中|正在生成|生成中|正在准备|准备中|加载中|待命中|消息|停止|发送|Sending|已阅读|附加文件|开始听写|添加附件|发送消息|留下心情|共享页面|更多选项|Go to Ideas|Customize your Feed|\d{1,2}:\d{2})$/i;
       for (let k = 0; k < 10; k++) {
         let next = s.replace(tailRe, '').trim();
         for (const ew of extraWords) {
-          const ewRe = new RegExp('(?:\\r?\\n|\\s|^)(?:(?:Muse|Hark)\\s+)?' + escRe(ew) + '$', 'i');
+          const ewRe = new RegExp('(?:\\r?\\n|\\s|^)(?:Muse\\s+)?' + escRe(ew) + '$', 'i');
           next = next.replace(ewRe, '').trim();
         }
         if (next === s) break;
@@ -4617,7 +3869,7 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
     const stripTailLite = (raw) => {
       let s = (raw || '').trim();
       for (let k = 0; k < 6; k++) {
-        const next = s.replace(/(?:\r?\n|\s|^)(?:\d{1,2}:\d{2}|Muse|Hark|已阅读|已发送|已连接|空闲中|复制|Copy)$/i, '').trim();
+        const next = s.replace(/(?:\r?\n|\s|^)(?:\d{1,2}:\d{2}|Muse|已阅读|已发送|已连接|空闲中|复制|Copy)$/i, '').trim();
         if (next === s) break;
         s = next;
       }
@@ -5411,14 +4663,14 @@ pub(super) fn build_group_sync_latest_js(
     const extraWords = Array.isArray(adapter.transientStatusWords)
       ? adapter.transientStatusWords.map((w) => String(w || '').trim()).filter(Boolean)
       : [];
-    const isIdleOnlyStatus = (s) => /^(?:(?:Muse|Hark|空闲中|已连接|已阅读|消息|Idle|Connected)[….\s]*)+$/i.test((s || '').trim());
+    const isIdleOnlyStatus = (s) => /^(?:(?:Muse|空闲中|已连接|已阅读|消息|Idle|Connected)[….\s]*)+$/i.test((s || '').trim());
     const isTransientStatusText = (s) => {
       const t = (s || '').trim();
       if (!t) return false;
-      if (extraWords.some((w) => t === w || t === ('Muse\n' + w) || t === ('Hark\n' + w))) {
+      if (extraWords.some((w) => t === w || t === ('Muse\n' + w))) {
         return true;
       }
-      return /^(?:(?:Muse|Hark)[ \t\r\n]+(?:正在[\u4e00-\u9fa5]{1,10}|[\u4e00-\u9fa5]{1,8}中|已连接|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)[….\s]*|(?:Muse|Hark)[ \t\r\n]*|(?:正在预热|预热中|空闲中|已连接|连接中|正在连接|仍在发送中|发送中|努力工作中|工作中|努力思考中|正在思考|思考中|正在搜索|正在搜索网页|正在联网搜索|搜索中|正在检索|检索中|正在回复|回复中|正在分析|分析中|正在查询|查询中|正在处理|处理中|正在生成|生成中|正在准备|准备中|加载中|待命中|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)[….\s]*)+$/i.test(t);
+      return /^(?:Muse[ \t\r\n]+(?:正在[\u4e00-\u9fa5]{1,10}|[\u4e00-\u9fa5]{1,8}中|已连接|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)[….\s]*|Muse[ \t\r\n]*|(?:正在预热|预热中|空闲中|已连接|连接中|正在连接|仍在发送中|发送中|努力工作中|工作中|努力思考中|正在思考|思考中|正在搜索|正在搜索网页|正在联网搜索|搜索中|正在检索|检索中|正在回复|回复中|正在分析|分析中|正在查询|查询中|正在处理|处理中|正在生成|生成中|正在准备|准备中|加载中|待命中|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)[….\s]*)+$/i.test(t);
     };
     const isTransientProgressOnly = (txt) => {
       const s = (txt || '').trim();
@@ -5427,7 +4679,7 @@ pub(super) fn build_group_sync_latest_js(
       const lines = s.split(/\r?\n/).map((l) => l.trim().replace(/[。….\s]+$/g, '')).filter(Boolean);
       if (lines.length === 0 || lines.length > 3 || s.length > 100) return false;
       return lines.every((l) =>
-        /^(?:Muse|Hark|ChatGPT|Claude|Gemini|DeepSeek)$/i.test(l)
+        /^(?:Muse|Claude|DeepSeek)$/i.test(l)
         || /^(?:正在|努力|准备|开始)[^\n。！？!?]{1,32}$/.test(l)
         || /^[\u4e00-\u9fa5A-Za-z0-9 _\-]{1,18}中$/.test(l)
         || /^(?:正在|努力|开始)?(?:搜索|联网搜索|检索|查询|思考|深度思考|分析|阅读|读取|读入|解析|打开|下载|提取|整合|合并|修订|完善|优化|确认|等待|接收|获取|拉取|同步|写入|保存|浏览|整理|生成|处理|准备|加载|连接|预热|调用|执行|工作|研究|检查|审阅|评审|核对|评估|起草|撰写|编写|规划|制定|综合|汇总|梳理|对比|查看|构思|草拟|校验|复核|总结)[^\n。！？!?]{0,30}$/.test(l)
@@ -5441,16 +4693,16 @@ pub(super) fn build_group_sync_latest_js(
         .replace(/(\r?\n\s*(复制|Copy|Copy code|Regenerate|重新生成|重试|Retry|Share|分享|Edit|编辑|Like|Dislike)\s*)+$/gi, '')
         .trim();
       if (isTransientProgressOnly(s) || isTransientStatusText(s)) return '';
-      const leadStatusRe = /^(?:(?:Muse|Hark)\s*\r?\n+|(?:正在预热|预热中|空闲中|仍在发送中|发送中|正在搜索网页|正在联网搜索|正在搜索|搜索中|正在思考|思考中|读取中|解析中|处理中|生成中|正在[^\r\n。！？!?]{1,28}[。….]?|已(?:搜索|阅读|读取|检索|解析)[^\r\n]{0,20}[。….]?|Thinking[.\s]*|Searching[.\s]*|Reading[.\s]*|Thought for \d+s?)\s*\r?\n+)+/i;
+      const leadStatusRe = /^(?:Muse\s*\r?\n+|(?:正在预热|预热中|空闲中|仍在发送中|发送中|正在搜索网页|正在联网搜索|正在搜索|搜索中|正在思考|思考中|读取中|解析中|处理中|生成中|正在[^\r\n。！？!?]{1,28}[。….]?|已(?:搜索|阅读|读取|检索|解析)[^\r\n]{0,20}[。….]?|Thinking[.\s]*|Searching[.\s]*|Reading[.\s]*|Thought for \d+s?)\s*\r?\n+)+/i;
       s = s.replace(leadStatusRe, '').trim();
-      const leadSpeakerRe = /^(?:(?:Gemini|ChatGPT|Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]?\s*\r?\n+|(?:Gemini|ChatGPT|Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]\s*)+/i;
+      const leadSpeakerRe = /^(?:(?:Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]?\s*\r?\n+|(?:Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]\s*)+/i;
       s = s.replace(leadSpeakerRe, '').trim();
-      if (/^(?:Gemini|ChatGPT|Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]?$/i.test(s)) return '';
-      const tailRe = /(?:(?:Muse|Hark)[ \t\r\n]+(?:正在[\u4e00-\u9fa5]{1,10}|[\u4e00-\u9fa5]{1,8}中|已连接|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)(?:[ \t\r\n]+消息)?)+$|(?:\r?\n|\s|^)(?:Muse|Hark|已连接|连接中|正在连接|正在预热|预热中|空闲中|仍在发送中|发送中|努力工作中|工作中|努力思考中|正在思考|思考中|正在搜索|正在搜索网页|搜索中|正在检索|检索中|正在回复|回复中|正在分析|分析中|正在查询|查询中|正在处理|处理中|正在生成|生成中|正在准备|准备中|加载中|待命中|消息|停止|发送|Sending|已阅读|给\s*Hark\s*发消息|附加文件|开始听写|添加附件|发送消息|留下心情|共享页面|更多选项|Go to Ideas|Customize your Feed|\d{1,2}:\d{2})$/i;
+      if (/^(?:Claude|DeepSeek|Grok|Kimi)\s*(?:说|said|says)\s*[:：]?$/i.test(s)) return '';
+      const tailRe = /(?:Muse[ \t\r\n]+(?:正在[\u4e00-\u9fa5]{1,10}|[\u4e00-\u9fa5]{1,8}中|已连接|已阅读|消息|Thinking|Warming\s*up|Sending|Working|Searching|Researching|Replying|Retrieving|Loading|Idle|Connected)(?:[ \t\r\n]+消息)?)+$|(?:\r?\n|\s|^)(?:Muse|已连接|连接中|正在连接|正在预热|预热中|空闲中|仍在发送中|发送中|努力工作中|工作中|努力思考中|正在思考|思考中|正在搜索|正在搜索网页|搜索中|正在检索|检索中|正在回复|回复中|正在分析|分析中|正在查询|查询中|正在处理|处理中|正在生成|生成中|正在准备|准备中|加载中|待命中|消息|停止|发送|Sending|已阅读|附加文件|开始听写|添加附件|发送消息|留下心情|共享页面|更多选项|Go to Ideas|Customize your Feed|\d{1,2}:\d{2})$/i;
       for (let k = 0; k < 10; k++) {
         let next = s.replace(tailRe, '').trim();
         for (const ew of extraWords) {
-          const ewRe = new RegExp('(?:\\r?\\n|\\s|^)(?:(?:Muse|Hark)\\s+)?' + escRe(ew) + '$', 'i');
+          const ewRe = new RegExp('(?:\\r?\\n|\\s|^)(?:Muse\\s+)?' + escRe(ew) + '$', 'i');
           next = next.replace(ewRe, '').trim();
         }
         if (next === s) break;

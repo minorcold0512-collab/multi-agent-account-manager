@@ -413,7 +413,6 @@ impl SessionManager {
     raw_text: String,
     mut remote_media: Vec<GroupMediaAttachment>,
     provider_id: &ProviderId,
-    proxy_url: Option<&reqwest::Url>,
     cookie_header: &str,
   ) -> (String, Vec<GroupMediaAttachment>) {
     let app_data_dir = {
@@ -432,13 +431,8 @@ impl SessionManager {
       }
     }
     if !remote_media.is_empty() {
-      let cached_remote = Self::cache_group_media_attachments(
-        &app_data_dir,
-        provider_id,
-        proxy_url,
-        cookie_header,
-        remote_media,
-      )
+      let cached_remote =
+        Self::cache_group_media_attachments(&app_data_dir, provider_id, cookie_header, remote_media)
       .await;
       all_media.extend(cached_remote);
     }
@@ -547,7 +541,7 @@ impl SessionManager {
 
   fn resolve_safe_muse_temp_path(raw_name: &str) -> Option<std::path::PathBuf> {
     let trimmed = raw_name.trim();
-    if !trimmed.starts_with("diehao-muse-media-")
+    if !trimmed.starts_with("dualdesk-muse-media-")
       || Self::validate_media_cache_filename(trimmed).is_err()
     {
       return None;
@@ -569,7 +563,6 @@ impl SessionManager {
   pub(super) async fn cache_group_media_attachments(
     app_data_dir: &Path,
     provider_id: &ProviderId,
-    proxy_url: Option<&Url>,
     cookie_header: &str,
     items: Vec<GroupMediaAttachment>,
   ) -> Vec<GroupMediaAttachment> {
@@ -661,7 +654,6 @@ impl SessionManager {
         }
       } else if let Some(mut response) =
         crate::protocol_client::fetch_media_response_with_timeout(
-          proxy_url,
           provider_id,
           cookie_header,
           &trimmed_url,
@@ -1411,75 +1403,16 @@ impl SessionManager {
 
   pub(super) async fn ensure_media_cache_file_local(
     &self,
-    app: &AppHandle,
+    _app: &AppHandle,
     safe_name: &str,
   ) -> Result<PathBuf, String> {
-    let (app_data_dir, blob_sha_opt, sh_cfg) = {
-      let locked = self.inner.lock().await;
-      let path = locked.app_data_dir.join("media_cache").join(safe_name);
-      if path.exists() {
-        return Ok(path);
-      }
-      let find_sha = |msgs: &[GroupChatMessage]| -> Option<String> {
-        msgs.iter().find_map(|msg| {
-          msg.media.iter().find_map(|m| {
-            if m.local_path.as_deref().map(str::trim) == Some(safe_name) {
-              m.sync_blob_sha256.clone()
-            } else {
-              None
-            }
-          })
-        })
-      };
-      let sha = locked
-        .store
-        .group_chats
-        .iter()
-        .find_map(|g| find_sha(&g.messages))
-        .or_else(|| {
-          locked.store.cue_direct_chats.iter().find_map(|dc| {
-            find_sha(&dc.messages)
-              .or_else(|| dc.archived_topics.iter().find_map(|t| find_sha(&t.messages)))
-          })
-        })
-        .or_else(|| locked.storage.find_sync_blob_sha256(safe_name));
-      (
-        locked.app_data_dir.clone(),
-        sha,
-        locked.store.settings.webdav.clone(),
-      )
-    };
-
-    let path = app_data_dir.join("media_cache").join(safe_name);
-    let Some(sha256) = blob_sha_opt else {
-      return Err("缓存媒体文件不存在".to_string());
-    };
-    if sh_cfg.provider != CloudSyncProvider::SelfHosted
-      || sh_cfg.url.trim().is_empty()
-      || sh_cfg.auth_token.trim().is_empty()
-      || sh_cfg.sync_passphrase.trim().chars().count() < 4
-    {
-      return Err("缓存媒体文件不存在".to_string());
+    let locked = self.inner.lock().await;
+    let path = locked.app_data_dir.join("media_cache").join(safe_name);
+    if path.exists() {
+      Ok(path)
+    } else {
+      Err("缓存媒体文件不存在".to_string())
     }
-
-    let bytes = crate::self_hosted_sync::download_encrypted_blob(
-      app,
-      &sh_cfg.url,
-      &sh_cfg.auth_token,
-      &sh_cfg.sync_passphrase,
-      &sha256,
-    )
-    .await?;
-    let cache_dir = app_data_dir.join("media_cache");
-    std::fs::create_dir_all(&cache_dir).map_err(|e| format!("创建媒体缓存目录失败: {e}"))?;
-    let tmp_path = cache_dir.join(format!("{safe_name}.dl-{}", Uuid::new_v4().simple()));
-    std::fs::write(&tmp_path, &bytes).map_err(|e| format!("写入下载媒体失败: {e}"))?;
-    if std::fs::rename(&tmp_path, &path).is_err() {
-      let _ = std::fs::copy(&tmp_path, &path);
-      let _ = std::fs::remove_file(&tmp_path);
-    }
-    Self::prune_media_cache_dir(&cache_dir);
-    Ok(path)
   }
 
   pub async fn load_cached_media(
@@ -1542,10 +1475,10 @@ impl SessionManager {
       filename.push_str(ext);
     }
 
-    #[cfg(mobile)]
+    #[cfg(not(desktop))]
     {
-      let mime_type = Self::mime_from_cache_filename(safe_cache);
-      Self::save_mobile_download(app, src_path, &filename, mime_type).await
+      let _ = (app, src_path, filename);
+      Err("保存媒体仅支持桌面端".to_string())
     }
 
     #[cfg(desktop)]
@@ -1604,7 +1537,6 @@ impl SessionManager {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(ProviderId::parse);
-      let mut proxy_url: Option<Url> = None;
       let mut base_key: Option<AccountKey> = None;
       if let (Some(pid), Some(uid)) = (
         resolved_pid.clone(),
@@ -1621,9 +1553,7 @@ impl SessionManager {
           .find(|a| a.provider_id == pid && a.uuid == uid)
           .cloned()
         {
-          proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)
-            .ok()
-            .flatten();
+          let _ = &acc;
           base_key = Some(base_account_key(&AccountKey {
             provider_id: pid,
             uuid: uid.to_string(),
@@ -1631,20 +1561,12 @@ impl SessionManager {
         }
       }
       let cookie_header = if let Some(ref key) = base_key {
-        let pid = &key.provider_id;
-        if pid.is_cue() {
-          self.read_cue_cookie_header_for_key(app, key).await.unwrap_or_default()
-        } else if pid.is_xiaodou() {
-          self.read_xiaodou_cookie_header_for_key(app, key).await.unwrap_or_default()
-        } else {
-          self.read_protocol_cookie_header_for_key(app, key).await.unwrap_or_default()
-        }
+        self.read_protocol_cookie_header_for_key(app, key).await.unwrap_or_default()
       } else {
         String::new()
       };
       let pid_for_fetch = resolved_pid.take().unwrap_or_else(ProviderId::muse);
       let mut resp = crate::protocol_client::fetch_media_response_with_timeout(
-        proxy_url.as_ref(),
         &pid_for_fetch,
         cookie_header.as_str(),
         &trimmed,
@@ -1702,13 +1624,10 @@ impl SessionManager {
       filename.push_str(ext);
     }
 
-    #[cfg(mobile)]
+    #[cfg(not(desktop))]
     {
-      let effective_mime = fetched_mime
-        .as_deref()
-        .filter(|m| !m.is_empty() && *m != "application/octet-stream")
-        .unwrap_or_else(|| Self::mime_from_cache_filename(&filename));
-      Self::save_mobile_export(app, &filename, &bytes, effective_mime).await
+      let _ = (app, filename, bytes);
+      Err("保存媒体仅支持桌面端".to_string())
     }
 
     #[cfg(desktop)]
@@ -1733,37 +1652,7 @@ impl SessionManager {
     }
   }
 
-  #[cfg(mobile)]
-  pub(super) async fn save_mobile_export(
-    app: &AppHandle,
-    filename: &str,
-    content: &[u8],
-    mime_type: &str,
-  ) -> Result<String, String> {
-    let directory = app
-      .path()
-      .app_cache_dir()
-      .map_err(|err| err.to_string())?
-      .join("download_staging");
-    std::fs::create_dir_all(&directory).map_err(|err| format!("无法创建临时下载目录: {err}"))?;
-    let source = directory.join(Uuid::new_v4().to_string());
-    let result = match std::fs::write(&source, content) {
-      Ok(()) => Self::save_mobile_download(app, source.clone(), filename, mime_type).await,
-      Err(err) => Err(format!("保存文件失败: {err}")),
-    };
-    let _ = std::fs::remove_file(source);
-    result
-  }
 
-  #[cfg(mobile)]
-  pub(super) async fn save_mobile_download(
-    app: &AppHandle,
-    source: PathBuf,
-    filename: &str,
-    mime_type: &str,
-  ) -> Result<String, String> {
-    platform::mobile::save_download(app, &source, filename, mime_type).await
-  }
 
   #[cfg(desktop)]
   pub(super) fn copy_download_file(source: &Path, directory: &Path, filename: &str) -> std::io::Result<PathBuf> {
@@ -1810,785 +1699,12 @@ impl SessionManager {
     }
   }
 
-  pub(super) fn cancel_dot_watcher(&self, key: &str) {
-    if let Ok(mut map) = self.dot_followup_watchers.lock() {
-      if let Some((_, tx)) = map.remove(key) {
-        let _ = tx.send(true);
-      }
-    }
-  }
 
-  pub(super) fn cancel_group_dot_watchers_for_group(&self, group_id: &str) {
-    if let Ok(mut map) = self.dot_followup_watchers.lock() {
-      let keys_to_remove: Vec<String> = map
-        .iter()
-        .filter_map(|(k, (scope, _))| if scope == group_id { Some(k.clone()) } else { None })
-        .collect();
-      for k in keys_to_remove {
-        if let Some((_, tx)) = map.remove(&k) {
-          let _ = tx.send(true);
-        }
-      }
-    }
-  }
 
-  pub(super) fn cancel_dot_watchers_for_account(&self, uuid: &str) {
-    if let Ok(mut map) = self.dot_followup_watchers.lock() {
-      let suffix = format!(":{uuid}");
-      let direct_key = format!("direct:{uuid}");
-      let keys_to_remove: Vec<String> = map
-        .iter()
-        .filter_map(|(k, _)| {
-          if k == &direct_key || k.ends_with(&suffix) {
-            Some(k.clone())
-          } else {
-            None
-          }
-        })
-        .collect();
-      for k in keys_to_remove {
-        if let Some((_, tx)) = map.remove(&k) {
-          let _ = tx.send(true);
-        }
-      }
-    }
-  }
 
-  #[allow(clippy::too_many_arguments)]
-  pub(super) fn spawn_direct_dot_followup_watcher(
-    self: &Arc<Self>,
-    app: &AppHandle,
-    key: AccountKey,
-    initial_msg_id: String,
-    dot_profile_dir: PathBuf,
-    proxy_url: Option<Url>,
-    cookie_header: String,
-    timezone: Option<String>,
-    orig_content: String,
-    meta: crate::protocol_dot::DotFollowupMeta,
-  ) {
-    let watcher_key = format!("direct:{}", key.uuid);
-    let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
-    if let Ok(mut map) = self.dot_followup_watchers.lock() {
-      if let Some((_, old_tx)) = map.insert(watcher_key.clone(), (watcher_key.clone(), cancel_tx.clone())) {
-        let _ = old_tx.send(true);
-      }
-    }
 
-    let mgr = Arc::clone(self);
-    let app_h = app.clone();
-    tauri::async_runtime::spawn(async move {
-      let hard_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1800);
-      let mut idle_deadline =
-        (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
-      let initial_id_set: HashSet<String> = meta.initial_remote_ids.iter().cloned().collect();
-      let single_initial = meta.initial_remote_ids.len() == 1;
 
-      let mut seen_texts: HashMap<String, String> = HashMap::new();
-      let mut desktop_handled_ids: HashSet<String> = HashSet::new();
-      let mut note_handled_ids: HashSet<String> = HashSet::new();
-      let mut deferred_action_msgs: Vec<(String, String)> = Vec::new();
 
-      loop {
-        if *cancel_rx.borrow() {
-          break;
-        }
-        let now = tokio::time::Instant::now();
-        if now >= hard_deadline || now >= idle_deadline {
-          break;
-        }
-        let sleep_until = (now + std::time::Duration::from_millis(2500))
-          .min(idle_deadline)
-          .min(hard_deadline);
-        tokio::select! {
-          _ = tokio::time::sleep_until(sleep_until) => {}
-          _ = cancel_rx.changed() => {
-            if *cancel_rx.borrow() {
-              break;
-            }
-          }
-        }
-        if *cancel_rx.borrow() {
-          break;
-        }
-
-        let snap = match crate::protocol_dot::poll_room_dot_messages(
-          &dot_profile_dir,
-          proxy_url.as_ref(),
-          &cookie_header,
-          &meta,
-          false,
-        )
-        .await
-        {
-          crate::protocol_client::ProtocolOutcome::Ok(s) => s,
-          crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => break,
-          _ => continue,
-        };
-
-        if snap.in_progress {
-          idle_deadline = (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
-        }
-
-        let mut any_new_or_grown = false;
-        let mut should_stop = false;
-        let mut emitted_snap: Option<ManagerSnapshot> = None;
-        let mut push_events: Vec<(String, crate::self_hosted_sync::SyncEventPayload)> = Vec::new();
-        let mut notify_info: Option<(String, String)> = None;
-        let mut updated_action_msgs: Vec<(String, String)> = Vec::new();
-
-        let processed = {
-          let mut out = Vec::with_capacity(snap.messages.len());
-          for m in snap.messages {
-            let media_urls = m
-              .media
-              .iter()
-              .map(|x| x.url.as_str())
-              .collect::<Vec<_>>()
-              .join(",");
-            let sig = format!("{}|m:{}", m.text, media_urls);
-            if seen_texts.get(&m.id).is_some_and(|prev| prev == &sig) {
-              continue;
-            }
-            let raw_media_empty = m.media.is_empty();
-            let (clean_text, cached_media) = mgr
-              .process_reply_text_and_media(
-                m.text,
-                m.media,
-                &key.provider_id,
-                proxy_url.as_ref(),
-                &cookie_header,
-              )
-              .await;
-            if raw_media_empty || !cached_media.is_empty() {
-              seen_texts.insert(m.id.clone(), sig);
-            }
-            if !clean_text.trim().is_empty() || !cached_media.is_empty() {
-              out.push((m.id, clean_text, cached_media, m.created_at_ms));
-            }
-          }
-          out
-        };
-
-        if !processed.is_empty() {
-          let mut locked = mgr.inner.lock().await;
-          let app_data_dir = locked.app_data_dir.clone();
-          let webdav_cfg = locked.store.settings.webdav.clone();
-          let alias = Self::resolve_member_alias_locked(&locked, &key)
-            .unwrap_or_else(|| "Dot".to_string());
-          if let Some(chat) = locked.store.cue_direct_chats.iter_mut().find(|c| {
-            c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &key.provider_id
-              && c.account_uuid == key.uuid
-          }) {
-            if !chat.messages.iter().any(|lm| lm.id == initial_msg_id) {
-              should_stop = true;
-            } else {
-              let mut mutated = false;
-              let mut sync_meta: Option<String> = chat.thread_url.clone();
-              for (rid, clean_text, cached_media, created_ms) in processed {
-                let is_init = initial_id_set.contains(&rid);
-                if is_init && !single_initial {
-                  continue;
-                }
-                if let Some(existing) = chat
-                  .messages
-                  .iter_mut()
-                  .find(|lm| lm.remote_id.as_deref() == Some(rid.as_str()))
-                {
-                  let text_grew =
-                    clean_text.trim().chars().count() > existing.content.trim().chars().count();
-                  let mut new_media_added = false;
-                  for item in cached_media {
-                    let dup = existing.media.iter().any(|em| {
-                      (!item.url.is_empty() && em.url == item.url)
-                        || (item.local_path.is_some() && em.local_path == item.local_path)
-                    });
-                    if !dup {
-                      existing.media.push(item);
-                      new_media_added = true;
-                    }
-                  }
-                  if text_grew || new_media_added {
-                    if text_grew {
-                      existing.content = clean_text.clone();
-                    }
-                    mutated = true;
-                    any_new_or_grown = true;
-                    if !existing.content.trim().is_empty() {
-                      updated_action_msgs.push((existing.id.clone(), existing.content.clone()));
-                    }
-                    push_events.push((
-                      existing.id.clone(),
-                      crate::self_hosted_sync::SyncEventPayload::DirectMessageUpsert {
-                        provider_id: key.provider_id.clone(),
-                        account_uuid: key.uuid.clone(),
-                        thread_url: sync_meta.clone(),
-                        message: Self::sanitize_sync_message_for_event(existing),
-                      },
-                    ));
-                  }
-                  continue;
-                }
-                if is_init {
-                  continue;
-                }
-                let msg_id = format!("dot-{rid}");
-                if chat.messages.iter().any(|lm| lm.id == msg_id) {
-                  continue;
-                }
-                let created_at_ms = if created_ms > 0 { created_ms } else { now_ms() };
-                let has_media_only = clean_text.trim().is_empty() && !cached_media.is_empty();
-                let new_msg = GroupChatMessage {
-                  id: msg_id.clone(),
-                  role: "assistant".to_string(),
-                  sender: Some(key.clone()),
-                  sender_name: alias.clone(),
-                  content: clean_text.clone(),
-                  created_at_ms,
-                  status: GroupReplyStatus::Done,
-                  targets: Vec::new(),
-                  error: None,
-                  stage_label: None,
-                  hop_depth: 0,
-                  auto_routed_channel: None,
-                  media: cached_media,
-                  pending_approval: None,
-                  remote_id: Some(rid),
-                  note_actions: Vec::new(),
-                  reply_to_id: None,
-                  task: None,
-                };
-                if !clean_text.trim().is_empty() {
-                  updated_action_msgs.push((msg_id.clone(), clean_text.clone()));
-                }
-                if notify_info.is_none() {
-                  let preview = Self::format_notification_preview(
-                    &clean_text,
-                    has_media_only,
-                    mgr.ui_english.load(Ordering::Relaxed),
-                  );
-                  notify_info = Some((format!("Dot · {alias}"), preview));
-                }
-                push_events.push((
-                  msg_id,
-                  crate::self_hosted_sync::SyncEventPayload::DirectMessageUpsert {
-                    provider_id: key.provider_id.clone(),
-                    account_uuid: key.uuid.clone(),
-                    thread_url: sync_meta.take(),
-                    message: Self::sanitize_sync_message_for_event(&new_msg),
-                  },
-                ));
-                chat.messages.push(new_msg);
-                mutated = true;
-                any_new_or_grown = true;
-              }
-              if mutated {
-                if locked.persist().is_ok() {
-                  mgr.mark_store_dirty();
-                  for (mid, payload) in push_events {
-                    Self::spawn_self_hosted_event_push_with_media(
-                      &app_h,
-                      &webdav_cfg,
-                      &mgr.self_hosted_rt,
-                      Some(app_data_dir.clone()),
-                      "direct_message_upsert",
-                      format!("{}:{}:{}", key.provider_id.as_str(), key.uuid, mid),
-                      payload,
-                    );
-                  }
-                  emitted_snap = Some(Self::snapshot_from_locked(&locked));
-                }
-              }
-            }
-          } else {
-            should_stop = true;
-          }
-        }
-
-        if any_new_or_grown {
-          idle_deadline = (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
-        }
-        if let Some(snap_out) = emitted_snap {
-          mgr.emit_snapshot(&app_h, &snap_out);
-        }
-        if let Some((title, body)) = notify_info {
-          mgr
-            .notify_ai_reply(
-              &app_h,
-              "direct",
-              title,
-              body,
-              Some(key.provider_id.as_str().to_string()),
-              Some(key.uuid.clone()),
-              None,
-            )
-            .await;
-        }
-        for (mid, txt) in updated_action_msgs {
-          if let Some(pos) = deferred_action_msgs.iter().position(|(id, _)| id == &mid) {
-            deferred_action_msgs[pos].1 = txt;
-          } else {
-            deferred_action_msgs.push((mid, txt));
-          }
-        }
-        if !deferred_action_msgs.is_empty() {
-          let mut remaining = Vec::new();
-          let batch = std::mem::take(&mut deferred_action_msgs);
-          for (mid, txt) in batch {
-            let fence_count = txt.matches("```").count();
-            let has_closed_fence = fence_count >= 2 && fence_count % 2 == 0;
-            if snap.in_progress && !has_closed_fence {
-              remaining.push((mid, txt));
-              continue;
-            }
-            let has_desktop_actions =
-              !desktop_handled_ids.contains(&mid) && !crate::desktop_tools::parse_desktop_action_blocks(&txt).is_empty();
-            if !note_handled_ids.contains(&mid)
-              && !crate::note_agent::parse_note_actions(&txt).is_empty()
-            {
-              note_handled_ids.insert(mid.clone());
-              mgr
-                .handle_direct_reply_note_actions(
-                  &app_h,
-                  &key,
-                  &proxy_url,
-                  &timezone,
-                  &None,
-                  &orig_content,
-                  &mid,
-                  &txt,
-                  !has_desktop_actions,
-                )
-                .await;
-            }
-            if has_desktop_actions {
-              desktop_handled_ids.insert(mid.clone());
-              mgr
-                .handle_direct_reply_desktop_actions(
-                  &app_h,
-                  &key,
-                  &proxy_url,
-                  &timezone,
-                  &orig_content,
-                  &mid,
-                  &txt,
-                )
-                .await;
-              should_stop = true;
-              break;
-            }
-          }
-          if !should_stop {
-            deferred_action_msgs = remaining;
-          }
-        }
-        if should_stop {
-          break;
-        }
-      }
-
-      if let Ok(mut map) = mgr.dot_followup_watchers.lock() {
-        if let Some((_, cur_tx)) = map.get(&watcher_key) {
-          if cur_tx.same_channel(&cancel_tx) {
-            map.remove(&watcher_key);
-          }
-        }
-      }
-    });
-  }
-
-  #[allow(clippy::too_many_arguments)]
-  pub(super) fn spawn_group_dot_followup_watcher(
-    self: &Arc<Self>,
-    app: &AppHandle,
-    group_id: String,
-    member_key: AccountKey,
-    account_uuid: String,
-    initial_msg_id: String,
-    user_msg_id: String,
-    raw_user_content: String,
-    dot_profile_dir: PathBuf,
-    proxy_url: Option<Url>,
-    cookie_header: String,
-    hop_depth: u8,
-    meta: crate::protocol_dot::DotFollowupMeta,
-  ) {
-    let watcher_key = format!("group:{group_id}:{initial_msg_id}:{account_uuid}");
-    let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
-    if let Ok(mut map) = self.dot_followup_watchers.lock() {
-      if let Some((_, old_tx)) = map.insert(watcher_key.clone(), (group_id.clone(), cancel_tx.clone())) {
-        let _ = old_tx.send(true);
-      }
-    }
-
-    let mgr = Arc::clone(self);
-    let app_h = app.clone();
-    tauri::async_runtime::spawn(async move {
-      let hard_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1800);
-      let mut idle_deadline =
-        (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
-      let initial_id_set: HashSet<String> = meta.initial_remote_ids.iter().cloned().collect();
-      let single_initial = meta.initial_remote_ids.len() == 1;
-
-      let mut seen_texts: HashMap<String, String> = HashMap::new();
-      let mut desktop_handled_ids: HashSet<String> = HashSet::new();
-      let mut deferred_action_msgs: Vec<(String, String)> = Vec::new();
-
-      loop {
-        if *cancel_rx.borrow() {
-          break;
-        }
-        let now = tokio::time::Instant::now();
-        if now >= hard_deadline || now >= idle_deadline {
-          break;
-        }
-        let sleep_until = (now + std::time::Duration::from_millis(2500))
-          .min(idle_deadline)
-          .min(hard_deadline);
-        tokio::select! {
-          _ = tokio::time::sleep_until(sleep_until) => {}
-          _ = cancel_rx.changed() => {
-            if *cancel_rx.borrow() {
-              break;
-            }
-          }
-        }
-        if *cancel_rx.borrow() {
-          break;
-        }
-
-        let snap = match crate::protocol_dot::poll_room_dot_messages(
-          &dot_profile_dir,
-          proxy_url.as_ref(),
-          &cookie_header,
-          &meta,
-          true,
-        )
-        .await
-        {
-          crate::protocol_client::ProtocolOutcome::Ok(s) => s,
-          crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => break,
-          _ => continue,
-        };
-        if *cancel_rx.borrow() {
-          break;
-        }
-
-        if snap.in_progress {
-          idle_deadline = (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
-        }
-
-        let mut any_new_or_grown = false;
-        let mut should_stop = false;
-        let mut emitted_snap: Option<ManagerSnapshot> = None;
-        let mut push_events: Vec<(String, crate::self_hosted_sync::SyncEventPayload)> = Vec::new();
-        let mut updated_action_msgs: Vec<(String, String)> = Vec::new();
-
-        let processed = {
-          let mut out = Vec::with_capacity(snap.messages.len());
-          for m in snap.messages {
-            let media_urls = m
-              .media
-              .iter()
-              .map(|x| x.url.as_str())
-              .collect::<Vec<_>>()
-              .join(",");
-            let sig = format!("{}|m:{}", m.text, media_urls);
-            if seen_texts.get(&m.id).is_some_and(|prev| prev == &sig) {
-              continue;
-            }
-            let raw_media_empty = m.media.is_empty();
-            let (clean_text, cached_media) = mgr
-              .process_reply_text_and_media(
-                m.text,
-                m.media,
-                &member_key.provider_id,
-                proxy_url.as_ref(),
-                &cookie_header,
-              )
-              .await;
-            if raw_media_empty || !cached_media.is_empty() {
-              seen_texts.insert(m.id.clone(), sig);
-            }
-            if !clean_text.trim().is_empty() || !cached_media.is_empty() {
-              out.push((m.id, clean_text, cached_media, m.created_at_ms));
-            }
-          }
-          out
-        };
-
-        if !processed.is_empty() {
-          let mut locked = mgr.inner.lock().await;
-          let app_data_dir = locked.app_data_dir.clone();
-          let webdav_cfg = locked.store.settings.webdav.clone();
-          let alias = Self::resolve_member_alias_locked(&locked, &member_key)
-            .unwrap_or_else(|| member_key.uuid.chars().take(6).collect());
-          if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
-            if !g.messages.iter().any(|gm| gm.id == initial_msg_id) {
-              should_stop = true;
-            } else {
-              let mut mutated = false;
-              for (rid, clean_text, cached_media, created_ms) in processed {
-                let is_init = initial_id_set.contains(&rid);
-                let target_idx = g
-                  .messages
-                  .iter()
-                  .position(|gm| {
-                    gm.remote_id.as_deref() == Some(rid.as_str())
-                      && (gm.id == initial_msg_id
-                        || gm.reply_to_id.as_deref() == Some(initial_msg_id.as_str()))
-                  })
-                  .or_else(|| {
-                    if is_init && !single_initial {
-                      g.messages.iter().position(|gm| gm.id == initial_msg_id)
-                    } else {
-                      None
-                    }
-                  });
-                if let Some(idx) = target_idx {
-                  let existing = &mut g.messages[idx];
-                  let trimmed_clean = clean_text.trim();
-                  let text_grew = !trimmed_clean.is_empty()
-                    && !existing.content.contains(trimmed_clean)
-                    && trimmed_clean.chars().count() > existing.content.trim().chars().count();
-                  let mut new_media_added = false;
-                  for item in cached_media {
-                    let dup = existing.media.iter().any(|em| {
-                      (!item.url.is_empty() && em.url == item.url)
-                        || em
-                          .local_path
-                          .as_ref()
-                          .zip(item.local_path.as_ref())
-                          .is_some_and(|(a, b)| a == b)
-                    });
-                    if !dup {
-                      existing.media.push(item);
-                      new_media_added = true;
-                    }
-                  }
-                  if text_grew || new_media_added {
-                    if text_grew {
-                      existing.content = clean_text.clone();
-                    }
-                    mutated = true;
-                    any_new_or_grown = true;
-                    if !existing.content.trim().is_empty() {
-                      updated_action_msgs.push((existing.id.clone(), existing.content.clone()));
-                    }
-                    push_events.push((
-                      existing.id.clone(),
-                      crate::self_hosted_sync::SyncEventPayload::GroupMessageUpsert {
-                        group_id: group_id.clone(),
-                        message: Self::sanitize_sync_message_for_event(existing),
-                      },
-                    ));
-                  }
-                  continue;
-                }
-                if is_init {
-                  continue;
-                }
-                let msg_id = format!("dot-grp-{initial_msg_id}-{rid}");
-                if g.messages.iter().any(|gm| gm.id == msg_id) {
-                  continue;
-                }
-                let created_at_ms = if created_ms > 0 { created_ms } else { now_ms() };
-                let new_msg = GroupChatMessage {
-                  id: msg_id.clone(),
-                  role: "assistant".to_string(),
-                  sender: Some(member_key.clone()),
-                  sender_name: alias.clone(),
-                  content: clean_text.clone(),
-                  created_at_ms,
-                  status: GroupReplyStatus::Done,
-                  targets: Vec::new(),
-                  error: None,
-                  stage_label: None,
-                  hop_depth,
-                  auto_routed_channel: None,
-                  media: cached_media,
-                  pending_approval: None,
-                  remote_id: Some(rid),
-                  note_actions: Vec::new(),
-                  reply_to_id: Some(initial_msg_id.clone()),
-                  task: None,
-                };
-                if !clean_text.trim().is_empty() {
-                  updated_action_msgs.push((msg_id.clone(), clean_text));
-                }
-                push_events.push((
-                  msg_id,
-                  crate::self_hosted_sync::SyncEventPayload::GroupMessageUpsert {
-                    group_id: group_id.clone(),
-                    message: Self::sanitize_sync_message_for_event(&new_msg),
-                  },
-                ));
-                g.messages.push(new_msg);
-                mutated = true;
-                any_new_or_grown = true;
-              }
-              if mutated {
-                if locked.persist().is_ok() {
-                  mgr.mark_store_dirty();
-                  for (mid, payload) in push_events {
-                    Self::spawn_self_hosted_event_push_with_media(
-                      &app_h,
-                      &webdav_cfg,
-                      &mgr.self_hosted_rt,
-                      Some(app_data_dir.clone()),
-                      "group_message_upsert",
-                      format!("{group_id}:{mid}"),
-                      payload,
-                    );
-                  }
-                  emitted_snap = Some(Self::snapshot_from_locked(&locked));
-                }
-              }
-            }
-          } else {
-            should_stop = true;
-          }
-        }
-
-        if any_new_or_grown {
-          idle_deadline = (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
-        }
-        if let Some(snap_out) = emitted_snap {
-          mgr.emit_snapshot(&app_h, &snap_out);
-        }
-        for (mid, txt) in updated_action_msgs {
-          if let Some(pos) = deferred_action_msgs.iter().position(|(id, _)| id == &mid) {
-            deferred_action_msgs[pos].1 = txt;
-          } else {
-            deferred_action_msgs.push((mid, txt));
-          }
-        }
-        if !deferred_action_msgs.is_empty() {
-          let mut remaining = Vec::new();
-          let batch = std::mem::take(&mut deferred_action_msgs);
-          for (mid, txt) in batch {
-            let fence_count = txt.matches("```").count();
-            let has_closed_fence = fence_count >= 2 && fence_count % 2 == 0;
-            if snap.in_progress && !has_closed_fence {
-              remaining.push((mid, txt));
-              continue;
-            }
-            if !desktop_handled_ids.contains(&mid)
-              && !crate::desktop_tools::parse_desktop_action_blocks(&txt).is_empty()
-            {
-              desktop_handled_ids.insert(mid.clone());
-              if let Some((followup_prompt, followup_atts, aborted)) = mgr
-                .process_desktop_actions_for_group(&app_h, &group_id, &member_key, &mid, &txt)
-                .await
-              {
-                if aborted {
-                  let combined = format!("{txt}\n\n---\n{followup_prompt}");
-                  mgr
-                    .update_group_message_state(
-                      &app_h,
-                      &group_id,
-                      &mid,
-                      GroupReplyStatus::Done,
-                      Some(combined),
-                      Some(None),
-                      true,
-                    )
-                    .await;
-                } else if let Some(followup_msg_id) = mgr
-                  .append_group_desktop_followup_message(
-                    &app_h,
-                    &group_id,
-                    &mid,
-                    &member_key,
-                    hop_depth,
-                    "已执行桌面操作，等待继续…",
-                  )
-                  .await
-                {
-                  crate::desktop_tools::push_group_followup_attachments(
-                    followup_msg_id.clone(),
-                    followup_atts,
-                  );
-                  let mgr_next = Arc::clone(&mgr);
-                  let app_next = app_h.clone();
-                  let gid_next = group_id.clone();
-                  let mkey_next = member_key.clone();
-                  let umid_next = user_msg_id.clone();
-                  let raw_next = raw_user_content.clone();
-                  tauri::async_runtime::spawn(async move {
-                    let _ = Box::pin(mgr_next.run_group_member_turn_inner(
-                      &app_next,
-                      &gid_next,
-                      &mkey_next,
-                      &followup_msg_id,
-                      &umid_next,
-                      &raw_next,
-                      Some(followup_prompt.as_str()),
-                      None,
-                      None,
-                      hop_depth,
-                      false,
-                    ))
-                    .await;
-                  });
-                }
-                should_stop = true;
-                break;
-              }
-            }
-          }
-          if !should_stop {
-            deferred_action_msgs = remaining;
-          }
-        }
-        if should_stop {
-          break;
-        }
-      }
-
-      if let Ok(mut map) = mgr.dot_followup_watchers.lock() {
-        if let Some((_, cur_tx)) = map.get(&watcher_key) {
-          if cur_tx.same_channel(&cancel_tx) {
-            map.remove(&watcher_key);
-          }
-        }
-      }
-    });
-  }
-
-  pub(super) fn cancel_group_cue_watcher_for_account(&self, cue_uuid: &str) -> bool {
-    if let Ok(mut map) = self.group_cue_watchers.lock() {
-      let keys_to_remove: Vec<(String, String)> = map
-        .keys()
-        .filter(|(u, _)| u == cue_uuid)
-        .cloned()
-        .collect();
-      let mut removed = false;
-      for k in keys_to_remove {
-        if let Some(tx) = map.remove(&k) {
-          let _ = tx.send(true);
-          removed = true;
-        }
-      }
-      return removed;
-    }
-    false
-  }
-
-  pub(super) fn cancel_group_cue_watchers_for_group(&self, group_id: &str) {
-    if let Ok(mut map) = self.group_cue_watchers.lock() {
-      let keys_to_remove: Vec<(String, String)> = map
-        .keys()
-        .filter(|(_, gid)| gid == group_id)
-        .cloned()
-        .collect();
-      for k in keys_to_remove {
-        if let Some(tx) = map.remove(&k) {
-          let _ = tx.send(true);
-        }
-      }
-    }
-  }
 
   pub(super) fn cancel_group_muse_watcher(&self, muse_uuid: &str, group_id: &str) {
     if let Ok(mut map) = self.group_muse_watchers.lock() {
@@ -2625,7 +1741,6 @@ impl SessionManager {
     initial_media_count: usize,
     ignored_approval_id: Option<String>,
     max_watch_secs: u64,
-    proxy_url: Option<Url>,
     cookie_header: String,
   ) {
     let clean_sid = session_id.trim().to_string();
@@ -2652,13 +1767,11 @@ impl SessionManager {
     }
     tauri::async_runtime::spawn(async move {
       let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
-      let p_px = proxy_url.clone();
       let p_ck = cookie_header.clone();
       let p_sid = clean_sid.clone();
       let p_text = initial_reply_text.clone();
       let poller_handle = tauri::async_runtime::spawn(async move {
         crate::protocol_muse::run_muse_session_followup_watcher(
-          p_px,
           p_ck,
           p_sid,
           p_text,
@@ -2675,13 +1788,7 @@ impl SessionManager {
         match ev {
           crate::protocol_muse::MuseFollowupEvent::Completed { text, media } => {
             let (clean_text, cached_media) = mgr
-              .process_reply_text_and_media(
-                text,
-                media,
-                &ProviderId::muse(),
-                proxy_url.as_ref(),
-                &cookie_header,
-              )
+              .process_reply_text_and_media(text, media, &ProviderId::muse(), &cookie_header)
               .await;
             if clean_text.trim().is_empty() && cached_media.is_empty() {
               continue;
@@ -2761,262 +1868,6 @@ impl SessionManager {
     });
   }
 
-  #[allow(clippy::too_many_arguments)]
-  pub(super) fn spawn_group_cue_followup_watcher(
-    self: &Arc<Self>,
-    app: &AppHandle,
-    group_id: String,
-    member_key: AccountKey,
-    cue_uuid: String,
-    initial_msg_id: String,
-    bound_thread_url: Option<String>,
-    initial_last_event_id: Option<String>,
-    initial_assistant_remote_id: Option<String>,
-    turn_started_ms: u64,
-    proxy_url: Option<Url>,
-    cookie_header: String,
-    timezone: Option<String>,
-    hop_depth: u8,
-  ) {
-    let stopped_listener = self.stop_cue_realtime_listener(&cue_uuid);
-    let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
-    let watcher_key = (cue_uuid.clone(), group_id.clone());
-    if let Ok(mut map) = self.group_cue_watchers.lock() {
-      if let Some(old_tx) = map.insert(watcher_key.clone(), cancel_tx.clone()) {
-        let _ = old_tx.send(true);
-      }
-    }
-
-    let mgr = Arc::clone(self);
-    let app_h = app.clone();
-    tauri::async_runtime::spawn(async move {
-      if stopped_listener {
-        tokio::time::sleep(std::time::Duration::from_millis(220)).await;
-      }
-      let hard_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
-      let mut idle_deadline =
-        (tokio::time::Instant::now() + std::time::Duration::from_secs(180)).min(hard_deadline);
-      let mut current_last_id = initial_last_event_id;
-      let mut current_thread_url = bound_thread_url;
-      let mut reconnects = 0usize;
-      let app_data_dir = {
-        let locked = mgr.inner.lock().await;
-        locked.app_data_dir.clone()
-      };
-
-      'outer: loop {
-        if *cancel_rx.borrow() {
-          break;
-        }
-        let now = tokio::time::Instant::now();
-        if now >= hard_deadline || now >= idle_deadline {
-          break;
-        }
-
-        let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (run_cancel_tx, run_cancel_rx) = tokio::sync::watch::channel(false);
-        let p_px = proxy_url.clone();
-        let p_ck = cookie_header.clone();
-        let p_tz = timezone.clone();
-        let p_th = current_thread_url.clone();
-        let p_id = current_last_id.clone();
-        let listener_handle = tauri::async_runtime::spawn(async move {
-          crate::protocol_cue::run_cue_session_listener(
-            p_px.as_ref(),
-            &p_ck,
-            p_tz.as_deref(),
-            p_th.as_deref(),
-            p_id.as_deref(),
-            run_cancel_rx,
-            ev_tx,
-          )
-          .await
-        });
-
-        let mut cancelled_or_expired = false;
-        loop {
-          let deadline = idle_deadline.min(hard_deadline);
-          tokio::select! {
-            maybe_batch = ev_rx.recv() => {
-              let Some((t_url, latest_id, batch)) = maybe_batch else {
-                break;
-              };
-              if !t_url.trim().is_empty() {
-                current_thread_url = Some(t_url);
-              }
-              if latest_id.as_ref().is_some_and(|s| !s.trim().is_empty()) {
-                current_last_id = latest_id;
-              }
-              idle_deadline = (tokio::time::Instant::now() + std::time::Duration::from_secs(180)).min(hard_deadline);
-
-              for m in batch {
-                if m.role != "assistant" {
-                  continue;
-                }
-                if m.created_at_ms > 0 && m.created_at_ms + 3_000 < turn_started_ms {
-                  continue;
-                }
-                let clean_text = m.content.trim().to_string();
-                let combined_media = crate::protocol_cue::convert_attachments_to_media(
-                  proxy_url.as_ref(),
-                  &cookie_header,
-                  &clean_text,
-                  m.attachments,
-                )
-                .await;
-                let cached_media = if combined_media.is_empty() {
-                  Vec::new()
-                } else {
-                  Self::cache_group_media_attachments(
-                    &app_data_dir,
-                    &ProviderId::cue(),
-                    proxy_url.as_ref(),
-                    &cookie_header,
-                    combined_media,
-                  )
-                  .await
-                };
-                if clean_text.is_empty() && cached_media.is_empty() {
-                  continue;
-                }
-
-                let mut should_stop = false;
-                let mut emitted_snap: Option<ManagerSnapshot> = None;
-                {
-                  let mut locked = mgr.inner.lock().await;
-                  let alias = Self::resolve_member_alias_locked(&locked, &member_key)
-                    .unwrap_or_else(|| member_key.uuid.chars().take(6).collect());
-                  if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
-                    if !g.messages.iter().any(|gm| gm.id == initial_msg_id) {
-                      should_stop = true;
-                    } else {
-                      let mut mutated = false;
-                      let existing_idx = g
-                        .messages
-                        .iter()
-                        .position(|gm| gm.remote_id.as_deref() == Some(m.id.as_str()))
-                        .or_else(|| {
-                          if initial_assistant_remote_id.as_deref() == Some(m.id.as_str()) {
-                            g.messages.iter().position(|gm| gm.id == initial_msg_id)
-                          } else {
-                            None
-                          }
-                        });
-                      if let Some(idx) = existing_idx {
-                        let existing = &mut g.messages[idx];
-                        if existing.remote_id.is_none() {
-                          existing.remote_id = Some(m.id.clone());
-                          mutated = true;
-                        }
-                        if clean_text.len() > existing.content.trim().len() {
-                          existing.content = clean_text.clone();
-                          mutated = true;
-                        }
-                        for new_item in cached_media {
-                          let dup = existing.media.iter().any(|em| {
-                            em.local_path
-                              .as_ref()
-                              .zip(new_item.local_path.as_ref())
-                              .is_some_and(|(a, b)| a == b)
-                              || (!em.url.is_empty() && em.url == new_item.url)
-                          });
-                          if !dup {
-                            existing.media.push(new_item);
-                            mutated = true;
-                          }
-                        }
-                      } else {
-                        let created_at_ms = if m.created_at_ms > 0 { m.created_at_ms } else { now_ms() };
-                        g.messages.push(GroupChatMessage {
-                          id: format!("cue-grp-{}", m.id),
-                          role: "assistant".to_string(),
-                          sender: Some(member_key.clone()),
-                          sender_name: alias,
-                          content: clean_text,
-                          created_at_ms,
-                          status: GroupReplyStatus::Done,
-                          targets: Vec::new(),
-                          error: None,
-                          stage_label: None,
-                          hop_depth,
-                          auto_routed_channel: None,
-                          media: cached_media,
-                          pending_approval: None,
-                          remote_id: Some(m.id.clone()),
-                          note_actions: Vec::new(),
-                          reply_to_id: None,
-                          task: None,
-                        });
-                        mutated = true;
-                      }
-                      if mutated {
-                        locked.persist_or_notify(MessageWrites::All);
-                        emitted_snap = Some(Self::snapshot_from_locked(&locked));
-                      }
-                    }
-                  } else {
-                    should_stop = true;
-                  }
-                }
-                if let Some(snap) = emitted_snap {
-                  mgr.emit_snapshot(&app_h, &snap);
-                }
-                if should_stop {
-                  cancelled_or_expired = true;
-                  let _ = run_cancel_tx.send(true);
-                  break;
-                }
-              }
-            }
-            _ = cancel_rx.changed() => {
-              if *cancel_rx.borrow() {
-                cancelled_or_expired = true;
-                let _ = run_cancel_tx.send(true);
-                break;
-              }
-            }
-            _ = tokio::time::sleep_until(deadline) => {
-              cancelled_or_expired = true;
-              let _ = run_cancel_tx.send(true);
-              break;
-            }
-          }
-        }
-
-        let outcome = listener_handle.await;
-        if cancelled_or_expired || *cancel_rx.borrow() {
-          break 'outer;
-        }
-        let now2 = tokio::time::Instant::now();
-        if now2 >= hard_deadline || now2 >= idle_deadline || reconnects >= 2 {
-          break 'outer;
-        }
-        match outcome {
-          Ok(crate::protocol_cue::CueListenerOutcome::Stopped)
-          | Ok(crate::protocol_cue::CueListenerOutcome::NeedsAuth(_)) => break 'outer,
-          Ok(crate::protocol_cue::CueListenerOutcome::Disconnected(_)) | Err(_) => {
-            reconnects += 1;
-            tokio::select! {
-              _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
-              _ = cancel_rx.changed() => {
-                if *cancel_rx.borrow() {
-                  break 'outer;
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if let Ok(mut map) = mgr.group_cue_watchers.lock() {
-        if let Some(cur_tx) = map.get(&watcher_key) {
-          if cur_tx.same_channel(&cancel_tx) {
-            map.remove(&watcher_key);
-          }
-        }
-      }
-    });
-  }
 
   pub(super) async fn update_group_message_media(
     self: &Arc<Self>,

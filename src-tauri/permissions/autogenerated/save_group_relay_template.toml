@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-save-group-relay-template"
+description = "Enables the save_group_relay_template command without any pre-configured scope."
+commands.allow = ["save_group_relay_template"]
+
+[[permission]]
+identifier = "deny-save-group-relay-template"
+description = "Denies the save_group_relay_template command without any pre-configured scope."
+commands.deny = ["save_group_relay_template"]

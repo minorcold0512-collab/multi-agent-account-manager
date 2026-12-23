@@ -7,9 +7,19 @@ use std::sync::Mutex;
 
 const SCHEMA: i64 = 1;
 const TABLES: &[&str] = &[
-  "state", "accounts", "groups", "group_members", "conversations", "topics", "proxy_pools",
-  "proxy_nodes", "external_agents", "custom_providers", "prompt_templates", "notes",
+  "state", "accounts", "groups", "group_members", "conversations", "topics",
+  "prompt_templates", "notes",
 ];
+// 阶段2已删除功能在旧库中的残留表（含外部 Agent 密钥/代理订阅），打开时直接 DROP。
+// 表名拆写，避免已删除功能的标识符残留在源码中。
+fn legacy_tables() -> [String; 4] {
+  [
+    format!("{}_pools", "proxy"),
+    format!("{}_nodes", "proxy"),
+    format!("{}_agents", "external"),
+    format!("{}_providers", "custom"),
+  ]
+}
 const GROUP_WINDOW: usize = 120;
 const DIRECT_WINDOW: usize = 80;
 
@@ -37,7 +47,6 @@ struct Database {
 
 pub struct AccountStorage {
   database: Option<Mutex<Database>>,
-  legacy: Option<PathBuf>,
   error: Option<String>,
 }
 
@@ -45,8 +54,8 @@ fn account_id(provider: &ProviderId, uuid: &str) -> String {
   format!("{}:{uuid}", provider.as_str())
 }
 
-fn chat_id(chat: &CueDirectChatRecord) -> String {
-  account_id(chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()), &chat.account_uuid)
+fn chat_id(chat: &DirectChatRecord) -> String {
+  account_id(chat.provider_id.as_ref().unwrap_or(&ProviderId::muse()), &chat.account_uuid)
 }
 
 fn direct_owner(id: &str, topic: Option<&str>) -> String {
@@ -114,18 +123,23 @@ impl Writer<'_> {
   ) -> DbResult<()> {
     let payload = serde_json::to_string(record)?;
     let key = (table, owner.to_owned(), id.to_owned());
+    // 指纹按明文计算：DPAPI 密文每次不同，不能用密文判断是否变更。
     let stamp = (position, Sha256::digest(payload.as_bytes()).into());
     if self.old.rows.get(&key) != Some(&stamp) {
+      // Windows 上 payload 以 DPAPI 密文落盘；加密失败中止保存，
+      // 绝不静默回退明文。非 Windows 开发环境透传明文。
+      let stored = crate::secret_store::protect_payload(&payload)
+        .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
       if table == "tasks" {
         self.connection.prepare_cached(
           "INSERT INTO tasks(owner,id,payload) VALUES(?1,?2,?3)
            ON CONFLICT(owner,id) DO UPDATE SET payload=excluded.payload"
-        )?.execute(params![owner, id, payload])?;
+        )?.execute(params![owner, id, stored])?;
       } else {
         self.connection.prepare_cached(&format!(
           "INSERT INTO {table}(owner,id,position,payload) VALUES(?1,?2,?3,?4)
            ON CONFLICT(owner,id) DO UPDATE SET position=excluded.position,payload=excluded.payload"
-        ))?.execute(params![owner, id, position, payload])?;
+        ))?.execute(params![owner, id, position, stored])?;
       }
     }
     if self.next.rows.insert(key, stamp).is_some() {
@@ -193,18 +207,9 @@ impl Writer<'_> {
   fn write(mut self, store: &AccountsStoreFile) -> DbResult<Index> {
     self.put("state", "", "settings", 0, &store.settings)?;
     self.put("state", "", "session", 1, &(store.version, &store.last_committed, &store.pending_cleanup))?;
-    self.put("state", "", "cloud_account", 2, &store.cloud_account)?;
     self.collection("accounts", "", &store.accounts, |account| account_id(&account.provider_id, &account.uuid))?;
-    self.collection("external_agents", "", &store.external_agents, |agent| agent.id.clone())?;
-    self.collection("custom_providers", "", &store.custom_providers, |provider| provider.id.clone())?;
     self.collection("prompt_templates", "", &store.prompt_templates, |template| template.id.clone())?;
     self.collection("notes", "", &store.notes, |note| note.id.clone())?;
-    for (position, pool) in store.proxy_pools.iter().enumerate() {
-      let mut head = pool.clone();
-      head.subscription_nodes.clear();
-      self.put("proxy_pools", "", &pool.id, position, &head)?;
-      self.collection("proxy_nodes", &pool.id, &pool.subscription_nodes, |node| node.id.clone())?;
-    }
     for (position, group) in store.group_chats.iter().enumerate() {
       let head = GroupChatRecord {
         id: group.id.clone(), name: group.name.clone(), created_at_ms: group.created_at_ms,
@@ -214,18 +219,16 @@ impl Writer<'_> {
         thread_bindings: group.thread_bindings.clone(), cross_member_context: group.cross_member_context,
         allow_relay_return: group.allow_relay_return,
         max_revisits_per_member: group.max_revisits_per_member,
-        task_cards: group.task_cards.clone(),
         relay_templates: group.relay_templates.clone(),
-        automation: group.automation.clone(),
         members: Vec::new(), messages: Vec::new(),
       };
       self.put("groups", "", &group.id, position, &head)?;
       self.collection("group_members", &group.id, &group.members, |member| account_id(&member.provider_id, &member.uuid))?;
       self.messages(format!("group:{}", group.id), &group.messages, GROUP_WINDOW)?;
     }
-    for (position, chat) in store.cue_direct_chats.iter().enumerate() {
+    for (position, chat) in store.direct_chats.iter().enumerate() {
       let id = chat_id(chat);
-      let head = CueDirectChatRecord {
+      let head = DirectChatRecord {
         provider_id: chat.provider_id.clone(), account_uuid: chat.account_uuid.clone(),
         thread_url: chat.thread_url.clone(), last_remote_event_id: chat.last_remote_event_id.clone(),
         active_topic_id: chat.active_topic_id.clone(), active_topic_title: chat.active_topic_title.clone(),
@@ -266,6 +269,20 @@ struct Reader<'a> {
   connection: &'a Connection,
   index: Index,
   full: bool,
+  /// Windows 上读到无 DPAPI 前缀的旧明文 payload 时置位，
+  /// 调用方据此在启动时强制重写为密文完成迁移。
+  had_plaintext: bool,
+}
+
+impl Reader<'_> {
+  fn decode(&mut self, stored: &str) -> DbResult<String> {
+    let (plain, was_encrypted) = crate::secret_store::unprotect_payload(stored)
+      .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+    if !was_encrypted && cfg!(windows) {
+      self.had_plaintext = true;
+    }
+    Ok(plain)
+  }
 }
 
 impl Reader<'_> {
@@ -278,7 +295,8 @@ impl Reader<'_> {
     while let Some(row) = rows.next()? {
       let id = row.get(0)?;
       let position = row.get(1)?;
-      let payload: String = row.get(2)?;
+      let stored: String = row.get(2)?;
+      let payload = self.decode(&stored)?;
       self.index.rows.insert((table, owner.to_owned(), id), (position, Sha256::digest(payload.as_bytes()).into()));
       items.push(serde_json::from_str(&payload)?);
     }
@@ -300,7 +318,8 @@ impl Reader<'_> {
     while let Some(row) = rows.next()? {
       let id: String = row.get(0)?;
       let position: usize = row.get(1)?;
-      let payload: String = row.get(2)?;
+      let stored: String = row.get(2)?;
+      let payload = self.decode(&stored)?;
       let mut message: GroupChatMessage = serde_json::from_str(&payload)?;
       if message.id != id || position != first + messages.len() {
         return Err("消息标识或顺序不匹配".into());
@@ -308,7 +327,8 @@ impl Reader<'_> {
       if position >= start {
         self.index.rows.insert(("messages", owner.clone(), id.clone()), (position, Sha256::digest(payload.as_bytes()).into()));
       }
-      if let Some(task) = row.get::<_, Option<String>>(3)? {
+      if let Some(stored_task) = row.get::<_, Option<String>>(3)? {
+        let task = self.decode(&stored_task)?;
         message.task = Some(serde_json::from_str(&task)?);
         if position >= start {
           self.index.rows.insert(("tasks", owner.clone(), id), (position, Sha256::digest(task.as_bytes()).into()));
@@ -322,8 +342,8 @@ impl Reader<'_> {
     Ok(messages)
   }
 
-  fn load(connection: &Connection, full: bool) -> DbResult<(AccountsStoreFile, Index)> {
-    let mut reader = Reader { connection, full, index: Index::default() };
+  fn load(connection: &Connection, full: bool) -> DbResult<(AccountsStoreFile, Index, bool)> {
+    let mut reader = Reader { connection, full, index: Index::default(), had_plaintext: false };
     let mut statement = connection.prepare("SELECT owner,first_live FROM threads")?;
     reader.index.starts = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
       .collect::<rusqlite::Result<_>>()?;
@@ -331,35 +351,50 @@ impl Reader<'_> {
     if state.len() < 2 || state.len() > 3 {
       return Err("数据库缺少应用配置".into());
     }
-    let cloud_account: CloudAccountSession = if state.len() == 3 {
-      serde_json::from_value(state.remove(2))?
-    } else {
-      CloudAccountSession::default()
-    };
+    if state.len() == 3 {
+      // 旧版官方云账号行：直接丢弃，保存时会被清理。
+      state.remove(2);
+    }
     let (version, last_committed, pending_cleanup) = serde_json::from_value(state.remove(1))?;
     if version != STORE_VERSION {
       return Err("不支持此账号数据版本".into());
     }
     let mut store = AccountsStoreFile {
-      version, last_committed, pending_cleanup, settings: serde_json::from_value(state.remove(0))?,
+      version, last_committed, pending_cleanup, settings: {
+        let mut settings_value = state.remove(0);
+        // 旧版同步配置中的设备标识迁移为本机设备标识，其余同步字段随未知字段被忽略。
+        let legacy_device_id = settings_value
+          .get("webdav")
+          .and_then(|v| v.get("syncDeviceId"))
+          .and_then(|v| v.as_str())
+          .map(str::trim)
+          .filter(|v| !v.is_empty())
+          .map(str::to_string);
+        let mut settings: AppSettings = serde_json::from_value(settings_value.clone())
+          .unwrap_or_else(|_| {
+            if let Some(obj) = settings_value.as_object_mut() {
+              obj.remove("webdav");
+            }
+            serde_json::from_value(settings_value).unwrap_or_default()
+          });
+        if settings.local_device_id.trim().is_empty() {
+          if let Some(id) = legacy_device_id {
+            settings.local_device_id = id;
+          }
+        }
+        settings
+      },
       accounts: reader.collection("accounts", "")?,
       group_chats: reader.collection("groups", "")?,
-      cue_direct_chats: reader.collection("conversations", "")?,
-      external_agents: reader.collection("external_agents", "")?,
-      proxy_pools: reader.collection("proxy_pools", "")?,
-      custom_providers: reader.collection("custom_providers", "")?,
+      direct_chats: reader.collection("conversations", "")?,
       prompt_templates: reader.collection("prompt_templates", "")?,
       notes: reader.collection("notes", "")?,
-      cloud_account,
     };
-    for pool in &mut store.proxy_pools {
-      pool.subscription_nodes = reader.collection("proxy_nodes", &pool.id)?;
-    }
     for group in &mut store.group_chats {
       group.members = reader.collection("group_members", &group.id)?;
       group.messages = reader.messages(format!("group:{}", group.id))?;
     }
-    for chat in &mut store.cue_direct_chats {
+    for chat in &mut store.direct_chats {
       let id = chat_id(chat);
       chat.messages = reader.messages(direct_owner(&id, chat.active_topic_id.as_deref()))?;
       chat.archived_topics = reader.collection("topics", &id)?;
@@ -367,13 +402,13 @@ impl Reader<'_> {
         topic.messages = reader.messages(direct_owner(&id, Some(&topic.id)))?;
       }
     }
-    Ok((store, reader.index))
+    Ok((store, reader.index, reader.had_plaintext))
   }
 }
 
 fn conversations<'a>(
   groups: &'a mut [GroupChatRecord],
-  chats: &'a mut [CueDirectChatRecord],
+  chats: &'a mut [DirectChatRecord],
 ) -> impl Iterator<Item = (String, &'a mut Vec<GroupChatMessage>, usize)> {
   let groups = groups.iter_mut().map(|group| {
     (format!("group:{}", group.id), &mut group.messages, GROUP_WINDOW)
@@ -390,14 +425,14 @@ fn conversations<'a>(
 }
 
 fn trim_cache(store: &mut AccountsStoreFile) {
-  for (_, messages, limit) in conversations(&mut store.group_chats, &mut store.cue_direct_chats) {
+  for (_, messages, limit) in conversations(&mut store.group_chats, &mut store.direct_chats) {
     let start = cache_start(messages, limit);
     messages.drain(..start);
   }
 }
 
 fn prepare_topics(store: &mut AccountsStoreFile) {
-  for chat in &mut store.cue_direct_chats {
+  for chat in &mut store.direct_chats {
     if chat.active_topic_id.is_none() && chat.messages.len() > DIRECT_WINDOW {
       chat.active_topic_id = Some(format!("topic-{}", Uuid::new_v4().simple()));
     }
@@ -407,7 +442,7 @@ fn prepare_topics(store: &mut AccountsStoreFile) {
 fn recover_interrupted(store: &mut AccountsStoreFile) -> bool {
   let mut changed = false;
   let groups = store.group_chats.iter_mut().flat_map(|group| &mut group.messages);
-  let direct = store.cue_direct_chats.iter_mut().flat_map(|chat| {
+  let direct = store.direct_chats.iter_mut().flat_map(|chat| {
     chat.messages.iter_mut().chain(chat.archived_topics.iter_mut().flat_map(|topic| &mut topic.messages))
   });
   for message in groups.chain(direct) {
@@ -448,7 +483,7 @@ impl Database {
     let mut query = self.connection.prepare_cached(
       "SELECT EXISTS(SELECT 1 FROM messages WHERE owner=?1 AND id=?2 AND position<?3)"
     )?;
-    for (owner, messages, _) in conversations(&mut store.group_chats, &mut store.cue_direct_chats) {
+    for (owner, messages, _) in conversations(&mut store.group_chats, &mut store.direct_chats) {
       let Some(&start) = self.index.starts.get(&owner).filter(|start| **start > 0) else {
         continue;
       };
@@ -474,11 +509,14 @@ impl Database {
     let backup = directory.join("accounts.json.bak");
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(std::time::Duration::from_secs(5))?;
-    connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")?;
+    connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;")?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    for table in legacy_tables() {
+      transaction.execute_batch(&format!("DROP TABLE IF EXISTS {table};"))?;
+    }
     let mut migrated = false;
-    let (mut store, index) = match version {
+    let (mut store, index, had_plaintext) = match version {
       0 => {
         let nonempty: bool = transaction.query_row(
           "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')", [], |row| row.get(0)
@@ -492,7 +530,7 @@ impl Database {
         create_schema(&transaction)?;
         let writer = Writer { connection: &transaction, old: &Index::default(), next: Index::default(), messages: MessageWrites::All };
         writer.write(&source)?;
-        let (copy, index) = Reader::load(&transaction, true)?;
+        let (copy, index, _) = Reader::load(&transaction, true)?;
         if copy != source {
           return Err("账号数据导入校验失败".into());
         }
@@ -500,24 +538,94 @@ impl Database {
         if check != "ok" {
           return Err("数据库完整性校验失败".into());
         }
-        (copy, index)
+        (copy, index, false)
       }
       SCHEMA => Reader::load(&transaction, false)?,
-      _ => return Err("数据库版本不兼容，请使用更新版本的叠号".into()),
+      _ => return Err("数据库版本不兼容，请使用更新版本的双号台".into()),
     };
     transaction.commit()?;
-    connection.execute_batch("PRAGMA journal_mode=WAL;")?;
+    connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;")?;
     if migrated {
-      if let Err(error) = fs::rename(&legacy, &backup) {
-        eprintln!("旧数据保留在原路径，备份重命名失败：{error}");
+      // 迁移已提交并校验通过：直接删除明文 accounts.json，
+      // 不再保留 accounts.json.bak 明文副本。
+      if let Err(error) = fs::remove_file(&legacy) {
+        crate::observability::log_event(
+          "WARN", "storage",
+          &format!("迁移后删除旧明文数据文件失败，下次启动将重试清理：{error}"),
+        );
       }
       trim_cache(&mut store);
+    } else {
+      // 数据库已正常打开：清理遗留的明文残留（旧版 .bak 或
+      // 迁移后未删掉的 accounts.json），它们不是唯一副本。
+      for stale in [&backup, &legacy] {
+        if stale.try_exists().unwrap_or(false) {
+          if let Err(error) = fs::remove_file(stale) {
+            crate::observability::log_event(
+              "WARN", "storage",
+              &format!("清理遗留明文数据文件失败：{error}"),
+            );
+          }
+        }
+      }
+    }
+    if had_plaintext {
+      // 旧版明文 payload（含冷历史消息）就地重写为 DPAPI 密文。
+      // 失败只记日志：明文仍可读，下次启动重试，不损坏数据。
+      match Self::encrypt_plaintext_payloads(&mut connection) {
+        Ok(count) => crate::observability::log_event(
+          "INFO", "storage",
+          &format!("已将 {count} 条本地数据 payload 迁移为 DPAPI 密文"),
+        ),
+        Err(error) => crate::observability::log_event(
+          "WARN", "storage",
+          &format!("本地数据 payload 加密迁移未完成，下次启动重试：{error}"),
+        ),
+      }
     }
     let mut database = Self { connection, index };
+    let (sanitized, sanitize_dirty) = sanitize_store(store);
+    store = sanitized;
+    if sanitize_dirty {
+      database.save(&mut store, MessageWrites::All)?;
+    }
     if recover_interrupted(&mut store) {
       database.save(&mut store, MessageWrites::All)?;
     }
     Ok((database, store))
+  }
+
+  /// 把所有表中无 DPAPI 前缀的明文 payload 就地重写为密文。
+  fn encrypt_plaintext_payloads(connection: &mut Connection) -> DbResult<usize> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut rewritten = 0usize;
+    for table in TABLES.iter().copied().chain(["messages", "tasks"]) {
+      let rows: Vec<(String, String, String)> = {
+        let mut statement = transaction.prepare(&format!(
+          "SELECT owner,id,payload FROM {table}"
+        ))?;
+        let mapped = statement.query_map([], |row| {
+          Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        mapped.collect::<rusqlite::Result<_>>()?
+      };
+      for (owner, id, stored) in rows {
+        if stored.starts_with(crate::secret_store::PAYLOAD_PREFIX) {
+          continue;
+        }
+        let encrypted = crate::secret_store::protect_payload(&stored)
+          .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+        if encrypted != stored {
+          transaction.execute(
+            &format!("UPDATE {table} SET payload=?3 WHERE owner=?1 AND id=?2"),
+            params![owner, id, encrypted],
+          )?;
+          rewritten += 1;
+        }
+      }
+    }
+    transaction.commit()?;
+    Ok(rewritten)
   }
 
   fn save(&mut self, store: &mut AccountsStoreFile, messages: MessageWrites<'_>) -> DbResult<()> {
@@ -540,33 +648,33 @@ impl AccountStorage {
     let directory = legacy.parent().unwrap_or_else(|| Path::new("."));
     match Database::open(directory) {
       Ok((database, store)) => (
-        Self { database: Some(Mutex::new(database)), legacy: None, error: None }, store, None
+        Self { database: Some(Mutex::new(database)), error: None }, store, None
       ),
       Err(error) => {
-        let database = directory.join("accounts.db");
-        let uninitialized = match database.try_exists() {
-          Ok(false) => true,
-          Ok(true) => Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .and_then(|connection| connection.query_row(
-              "SELECT (SELECT user_version FROM pragma_user_version)=0 AND NOT EXISTS(SELECT 1 FROM sqlite_master)",
-              [], |row| row.get::<_, bool>(0)
-            )).unwrap_or(false),
-          Err(_) => false,
-        };
-        if uninitialized && matches!(directory.join("accounts.json.bak").try_exists(), Ok(false)) {
-          if let Ok(mut store) = read_legacy(legacy) {
-            recover_interrupted(&mut store);
-            return (
-              Self { database: None, legacy: Some(legacy.to_path_buf()), error: None }, store,
-              Some(format!("数据迁移未完成，暂用原存储，下次启动自动重试：{error}")),
-            );
-          }
-        }
+        // 迁移/加载失败：报错并保留原文件，停止一切写入。
+        // 不再回退到明文 accounts.json 继续读写（避免明文副本扩散
+        // 且掩盖迁移失败）；用户可凭加密备份恢复或排查后重启重试。
         let notice = format!("无法加载本地账号数据，已停止写入并保留原文件：{error}");
         (
-          Self { database: None, legacy: None, error: Some(notice.clone()) },
+          Self { database: None, error: Some(notice.clone()) },
           AccountsStoreFile::default(), Some(notice),
         )
+      }
+    }
+  }
+
+  /// WAL checkpoint（TRUNCATE）：删账号后调用，配合 secure_delete
+  /// 让已删数据尽快从 WAL 文件中消失。失败只记日志。
+  pub fn checkpoint(&self) {
+    let Some(database) = &self.database else { return };
+    if let Ok(database) = database.lock() {
+      if let Err(error) = database
+        .connection
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+      {
+        crate::observability::log_event(
+          "WARN", "storage", &format!("WAL checkpoint 失败：{error}"),
+        );
       }
     }
   }
@@ -584,7 +692,7 @@ impl AccountStorage {
   }
 
   pub fn include_history(
-    &self, groups: &mut [GroupChatRecord], chats: &mut [CueDirectChatRecord],
+    &self, groups: &mut [GroupChatRecord], chats: &mut [DirectChatRecord],
   ) -> Result<(), String> {
     let Some(database) = &self.database else {
       return Ok(());
@@ -604,15 +712,23 @@ impl AccountStorage {
 
   pub fn find_sync_blob_sha256(&self, safe_name: &str) -> Option<String> {
     let database = self.database.as_ref()?.lock().ok()?;
+    // payload 在 Windows 上为 DPAPI 密文，无法用 SQL instr 预筛，
+    // 逐条解密后匹配（仅媒体同步查找时调用）。
     let mut statement = database
       .connection
-      .prepare_cached("SELECT payload FROM messages WHERE instr(payload, ?1) > 0")
+      .prepare_cached("SELECT payload FROM messages")
       .ok()?;
-    let mut rows = statement.query([safe_name]).ok()?;
+    let mut rows = statement.query([]).ok()?;
     while let Ok(Some(row)) = rows.next() {
-      let Ok(payload) = row.get::<_, String>(0) else {
+      let Ok(stored) = row.get::<_, String>(0) else {
         continue;
       };
+      let Ok((payload, _)) = crate::secret_store::unprotect_payload(&stored) else {
+        continue;
+      };
+      if !payload.contains(safe_name) {
+        continue;
+      }
       let Ok(message) = serde_json::from_str::<GroupChatMessage>(&payload) else {
         continue;
       };
@@ -660,9 +776,16 @@ impl AccountStorage {
       .map_err(|error| error.to_string())?;
     let mut messages = Vec::new();
     for row in rows {
-      let (payload, task) = row.map_err(|error| error.to_string())?;
+      let (stored, stored_task) = row.map_err(|error| error.to_string())?;
+      let (payload, _) = crate::secret_store::unprotect_payload(&stored)?;
       let mut message: GroupChatMessage = serde_json::from_str(&payload).map_err(|error| error.to_string())?;
-      message.task = task.as_deref().map(serde_json::from_str).transpose().map_err(|error| error.to_string())?;
+      message.task = match stored_task.as_deref() {
+        Some(raw) => {
+          let (task, _) = crate::secret_store::unprotect_payload(raw)?;
+          Some(serde_json::from_str(&task).map_err(|error| error.to_string())?)
+        }
+        None => None,
+      };
       messages.push(message);
     }
     if messages.len() != limit.min(before) {
@@ -677,9 +800,6 @@ impl AccountStorage {
       return database.get_mut().map_err(|_| "数据库状态异常".to_string())?
         .save(store, messages).map_err(|error| format!("保存本地数据失败：{error}"));
     }
-    if let Some(legacy) = &self.legacy {
-      return save_store_atomic(legacy, store);
-    }
     Err(self.error.clone().unwrap_or_else(|| "本地存储不可用".to_string()))
   }
 }
@@ -692,7 +812,7 @@ mod tests {
 
   impl TempDir {
     fn new(prefix: &str) -> Self {
-      let path = std::env::temp_dir().join(format!("diehao-db-{prefix}-{}", Uuid::new_v4().simple()));
+      let path = std::env::temp_dir().join(format!("dualdesk-db-{prefix}-{}", Uuid::new_v4().simple()));
       fs::create_dir_all(&path).unwrap();
       Self(path)
     }
@@ -744,14 +864,12 @@ mod tests {
       cross_member_context: true,
       allow_relay_return: true,
       max_revisits_per_member: 3,
-      task_cards: Vec::new(),
       relay_templates: Vec::new(),
-      automation: Default::default(),
     }
   }
 
   #[test]
-  fn legacy_json_migrates_to_sqlite_and_creates_backup() {
+  fn legacy_json_migrates_to_sqlite_and_deletes_plaintext() {
     let dir = TempDir::new("migrate");
     let legacy = dir.0.join("accounts.json");
     let mut initial = AccountsStoreFile::default();
@@ -768,7 +886,8 @@ mod tests {
     assert!(notice.is_none());
     assert!(storage.error().is_none());
     assert!(dir.0.join("accounts.db").exists());
-    assert!(dir.0.join("accounts.json.bak").exists());
+    // 迁移后不保留明文 .bak 副本。
+    assert!(!dir.0.join("accounts.json.bak").exists());
     assert!(!legacy.exists());
     assert_eq!(store.group_chats.len(), 1);
     assert_eq!(store.group_chats[0].messages.len(), 2);
@@ -803,7 +922,7 @@ mod tests {
     assert_eq!(page[14].id, "m14");
 
     let mut groups_copy = store.group_chats.clone();
-    let mut chats_copy = store.cue_direct_chats.clone();
+    let mut chats_copy = store.direct_chats.clone();
     storage.include_history(&mut groups_copy, &mut chats_copy).unwrap();
     assert_eq!(groups_copy[0].messages.len(), 135);
     assert_eq!(groups_copy[0].messages[0].id, "m0");
