@@ -716,7 +716,6 @@ impl SessionManager {
           format!("已将 {changed_count} 个账号切回网页端模式")
         });
         locked.persist_metadata()?;
-        self.mark_store_dirty();
       } else {
         locked.notice = Some("当前没有需要切换的账号".to_string());
       }
@@ -1079,8 +1078,6 @@ impl SessionManager {
       (timezone, bound_thread, last_remote_event_id, ctx_prompt, user_msg_id, assistant_id, snap)
     };
     self.emit_snapshot(app, &snap);
-    crate::observability::record_feature("chat.direct.send");
-    crate::observability::record_feature(&format!("provider.{}", key.provider_id.as_str()));
     self.dispatch_direct_turn(
       app,
       key,
@@ -1639,8 +1636,6 @@ impl SessionManager {
       (timezone, prompt, retry_atts, bound_thread, last_remote_event_id, ctx_prompt, retry_user_id, snap)
     };
     self.emit_snapshot(app, &snap);
-    crate::observability::record_feature("chat.direct.send");
-    crate::observability::record_feature(&format!("provider.{}", key.provider_id.as_str()));
     self.dispatch_direct_turn(
       app,
       key,
@@ -2464,7 +2459,6 @@ impl SessionManager {
         chat.messages.clear();
       }
       locked.persist_metadata()?;
-      self.mark_store_dirty();
       locked.notice = Some(format!("已归档并开启新的 {} 对话", display_label));
       Self::snapshot_from_locked(&locked)
     };
@@ -2506,7 +2500,6 @@ impl SessionManager {
       chat.last_remote_event_id = target.last_remote_event_id;
       chat.messages = target.messages;
       locked.persist_metadata()?;
-      self.mark_store_dirty();
       locked.notice = Some(format!("已切换到话题：{}", switched_title));
       Self::snapshot_from_locked(&locked)
     };
@@ -2539,7 +2532,6 @@ impl SessionManager {
           chat.archived_topics.retain(|t| t.id != topic_id);
         }
         locked.persist_metadata()?;
-        self.mark_store_dirty();
       }
       Self::snapshot_from_locked(&locked)
     };
@@ -2609,7 +2601,6 @@ impl SessionManager {
         });
       }
       locked.persist_metadata()?;
-      self.mark_store_dirty();
       Self::snapshot_from_locked(&locked)
     };
     self.emit_snapshot(app, &snap);
@@ -2628,7 +2619,6 @@ impl SessionManager {
       locked.store.prompt_templates.retain(|t| t.id != clean_id);
       if locked.store.prompt_templates.len() != before {
         locked.persist_metadata()?;
-        self.mark_store_dirty();
       }
       Self::snapshot_from_locked(&locked)
     };

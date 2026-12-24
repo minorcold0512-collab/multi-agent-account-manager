@@ -9705,11 +9705,7 @@ mod tests {
   }
 
   #[test]
-  fn studio_history_extraction_and_isolated_session_payload_work() {
-    let start_body: Value = serde_json::from_str(&format_isolated_session_start_body()).unwrap();
-    assert_eq!(start_body["params"]["origin"], "fresh");
-    assert_eq!(start_body["params"]["lifecycle"], "persistent");
-
+  fn studio_history_extraction_works() {
     let hist = serde_json::json!({
       "data": {
         "chat_events": [

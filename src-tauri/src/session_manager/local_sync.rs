@@ -310,6 +310,35 @@ impl SessionManager {
     Ok((payload, cookie_account_count))
   }
 
+  pub(super) fn merge_message_media_sync_blobs(
+    existing: &mut GroupChatMessage,
+    incoming: &GroupChatMessage,
+  ) -> bool {
+    if incoming.media.is_empty() {
+      return false;
+    }
+    if existing.media.is_empty() {
+      existing.media = incoming.media.clone();
+      return true;
+    }
+    let mut changed = false;
+    for inc in &incoming.media {
+      let Some(ref sha) = inc.sync_blob_sha256 else {
+        continue;
+      };
+      if let Some(target) = existing.media.iter_mut().find(|em| {
+        em.sync_blob_sha256.is_none()
+          && ((em.local_path.is_some() && em.local_path == inc.local_path)
+            || (!em.url.is_empty() && em.url == inc.url)
+            || (em.name.is_some() && em.name == inc.name && em.kind == inc.kind))
+      }) {
+        target.sync_blob_sha256 = Some(sha.clone());
+        changed = true;
+      }
+    }
+    changed
+  }
+
   fn merge_chat_messages(local: &mut Vec<GroupChatMessage>, incoming: Vec<GroupChatMessage>) {
     let mut positions: HashMap<_, _> = local.iter().enumerate()
       .map(|(index, message)| (message.id.clone(), index)).collect();

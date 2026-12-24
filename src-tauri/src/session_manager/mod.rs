@@ -2301,6 +2301,10 @@ impl SessionManager {
     app.emit_to("manager", "manager-stream-text", (key, id, content)).is_ok()
   }
 
+  pub(crate) fn emit_snapshot(&self, app: &AppHandle, snap: &ManagerSnapshot) {
+    let _ = app.emit("manager-state-changed", snap);
+  }
+
   pub async fn get_snapshot(&self) -> ManagerSnapshot {
     let locked = self.inner.lock().await;
     Self::snapshot_from_locked(&locked)
@@ -2822,6 +2826,7 @@ impl SessionManager {
       let mut locked = self.inner.lock().await;
       let needs_auth_members = Self::group_needs_auth_members(&locked);
       let idle_reclaim_mins = locked.store.settings.idle_reclaim_mins;
+      let mut closed_any = false;
       let max_warm = Self::effective_max_warm_views(&locked.store.settings);
       if idle_reclaim_mins > 0 {
         let idle_ms = (idle_reclaim_mins as u64) * 60_000;

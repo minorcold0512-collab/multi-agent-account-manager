@@ -16,7 +16,9 @@ use session_manager::{
   CachedMediaPayload, ImportSyncBundleResponse, ManagerSnapshot, ScanQrResult, SessionManager,
   APP_TITLE,
 };
-use storage::{AccountKey, GroupMemberRole, GroupSharedSkill, GroupWorkflowMode};
+use storage::{
+  AccountKey, GroupMemberRole, GroupRelayTemplate, GroupSharedSkill, GroupWorkflowMode,
+};
 use sync_bundle::{ExportSyncBundleResponse, LanSyncShareInfo};
 #[cfg(desktop)]
 use std::sync::atomic::{AtomicBool, Ordering};

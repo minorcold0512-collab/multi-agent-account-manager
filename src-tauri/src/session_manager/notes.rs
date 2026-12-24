@@ -738,38 +738,6 @@ impl SessionManager {
     );
   }
 
-
-
-
-
-      } else if let Some(c) = locked.store.direct_chats.iter_mut().find(|c| {
-        c.provider_id.as_ref().unwrap_or(&ProviderId::muse()) == member_pid
-          && c.account_uuid == member_uuid
-      }) {
-        if let Some(m) = c.messages.iter_mut().find(|m| m.id == msg_id) {
-          m.media.extend(extra_media);
-          updated = true;
-        }
-      }
-      if !updated {        }
-      }
-      if !updated {
-        return;
-      }
-      locked.persist_or_notify(MessageWrites::Only(msg_id));
-      let snap = Self::snapshot_from_locked(&locked);
-      snap
-    };
-    self.emit_snapshot(app, &push_info);
-  }
-
-
-
-
-
-
-
-
   pub(super) async fn append_group_note_followup_message(
     &self,
     app: &AppHandle,

@@ -1521,14 +1521,24 @@ impl SessionManager {
     (step_idx as u8, stage_label, parts.join("\n"))
   }
 
-  pub(super) fn build_a2a_relay_prompt(speaker_alias: &str, reply_text: &str) -> String {
+  pub(super) fn build_a2a_relay_prompt(
+    speaker_alias: &str,
+    reply_text: &str,
+    media_count: usize,
+  ) -> String {
     let snippet: String = reply_text.trim().chars().take(2000).collect();
-    let body = if snippet.is_empty() {
+    let body = if snippet.is_empty() && media_count > 0 {
+      "（上一跳仅产出媒体，无正文说明）".to_string()
+    } else if snippet.is_empty() {
       "（上一跳无正文说明）".to_string()
     } else {
       snippet
     };
-    format!("请接力回应上一跳「{speaker_alias}」的协作结果：\n{body}")
+    let mut prompt = format!("请接力回应上一跳「{speaker_alias}」的协作结果：\n{body}");
+    if media_count > 0 {
+      prompt.push_str(&format!("\n\n[上一跳附带 {media_count} 个媒体]"));
+    }
+    prompt
   }
 
   pub async fn stop_group_relay(
