@@ -358,10 +358,18 @@ impl SessionManager {
           .await;
       }
       crate::protocol_client::ProtocolOutcome::FallbackWebView(msg) => {
+        let reason_owned;
         let reason = if crate::protocol_client::is_rate_limit_error_message(&msg) {
           "服务限流"
+        } else if msg.contains("403") || msg.contains("风控") {
+          "网络异常（403拦截）"
+        } else if msg.contains("解析失败") {
+          "网络异常（响应解析失败）"
+        } else if msg.contains("初始化") {
+          "网络异常（客户端初始化失败）"
         } else {
-          "网络异常"
+          reason_owned = format!("网络异常（{}）", msg.chars().take(60).collect::<String>());
+          &reason_owned
         };
         return self
           .record_quota_sync_failure(app, &key, reason, persist_and_emit)
