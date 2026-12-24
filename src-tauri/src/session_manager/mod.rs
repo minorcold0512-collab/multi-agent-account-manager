@@ -897,6 +897,8 @@ pub struct SessionManager {
   view_counter: AtomicU64,
   last_sync_timestamp: AtomicU64,
   quota_refresh_running: AtomicBool,
+  /// 额度同步失败退避：key -> (连续失败次数, 下次允许重试时间 ms)
+  quota_retry_state: std::sync::Mutex<HashMap<AccountKey, (u32, u64)>>,
   minimize_to_tray: AtomicBool,
   pub(crate) auto_approve: AtomicBool,
   ui_zoom_percent: AtomicU16,
@@ -1005,6 +1007,7 @@ impl SessionManager {
       view_counter: AtomicU64::new(1),
       last_sync_timestamp: AtomicU64::new(0),
       quota_refresh_running: AtomicBool::new(false),
+      quota_retry_state: std::sync::Mutex::new(HashMap::new()),
       minimize_to_tray: AtomicBool::new(initial_minimize),
       auto_approve: AtomicBool::new(initial_auto_approve),
       ui_zoom_percent: AtomicU16::new(initial_ui_zoom),
@@ -2389,6 +2392,10 @@ impl SessionManager {
       interval.tick().await;
       loop {
         interval.tick().await;
+        // 额度自动重试：失败账号由退避状态门控，不会高频刷新。
+        mgr_periodic
+          .refresh_web_accounts_quota_via_api(&app_periodic, false)
+          .await;
         let interval_mins = {
           let locked = mgr_periodic.inner.lock().await;
           locked.store.settings.silent_sync_interval_mins

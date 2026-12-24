@@ -14958,6 +14958,36 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
 
 
+  document.querySelector<HTMLInputElement>("#modal-alias-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "add" || modal.kind === "rename") {
+      modal.draft = (ev.currentTarget as HTMLInputElement).value;
+      if (modal.error) {
+        modal.error = undefined;
+        document.querySelector("#modal-error-box")?.remove();
+      }
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-timezone-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "add" || modal.kind === "rename") {
+      modal.timezoneDraft = (ev.currentTarget as HTMLInputElement).value;
+      if (modal.error) {
+        modal.error = undefined;
+        document.querySelector("#modal-error-box")?.remove();
+      }
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-group-name-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "group") {
+      modal.nameDraft = (ev.currentTarget as HTMLInputElement).value;
+      if (modal.error) {
+        modal.error = undefined;
+        document.querySelector("#modal-error-box")?.remove();
+      }
+    }
+  });
+
   document.querySelector<HTMLTextAreaElement>("#modal-cookie-import-input")?.addEventListener("input", (ev) => {
     if (modal.kind === "add" || modal.kind === "rename") {
       modal.cookieDraft = (ev.currentTarget as HTMLTextAreaElement).value;

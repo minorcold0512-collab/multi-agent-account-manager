@@ -1657,7 +1657,7 @@ impl SessionManager {
             let raw_content = effective_raw_content.clone();
             tauri::async_runtime::spawn(async move {
               if order_idx > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 150))
+                tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * (2000 + (now_ms() % 3000))))
                   .await;
               }
               mgr
@@ -1684,7 +1684,7 @@ impl SessionManager {
             let raw_content = effective_raw_content.clone();
             tauri::async_runtime::spawn(async move {
               if order_idx > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 150))
+                tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * (2000 + (now_ms() % 3000))))
                   .await;
               }
               let _ = mgr

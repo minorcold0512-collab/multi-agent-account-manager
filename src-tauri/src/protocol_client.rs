@@ -169,6 +169,22 @@ pub fn is_transient_pre_send_error_message(msg: &str) -> bool {
   .any(|kw| low.contains(kw))
 }
 
+/// 429 / 限流类错误：重试必须长退避，快速重试只会延长限流窗口。
+pub fn is_rate_limit_error_message(msg: &str) -> bool {
+  let low = msg.to_ascii_lowercase();
+  [
+    "429",
+    "too many requests",
+    "rate limit",
+    "rate_limit",
+    "ratelimit",
+    "限流",
+    "请求过于频繁",
+  ]
+  .iter()
+  .any(|kw| low.contains(kw))
+}
+
 pub fn evict_protocol_http_client() {
   if let Some(cache) = PROTOCOL_CLIENT_CACHE.get() {
     if let Ok(mut guard) = cache.lock() {

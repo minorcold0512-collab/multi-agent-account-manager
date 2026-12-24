@@ -255,6 +255,57 @@ impl SessionManager {
     }
   }
 
+  /// 额度同步失败：记录退避（1→2→5→10 分钟封顶）并把失败原因写到账号状态，
+  /// 避免界面一直停在「正在同步额度」无提示。返回 true 表示状态已变更。
+  async fn record_quota_sync_failure(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    key: &AccountKey,
+    reason: &str,
+    persist_and_emit: bool,
+  ) -> bool {
+    let (fail_count, retry_secs) = {
+      let mut state = match self.quota_retry_state.lock() {
+        Ok(s) => s,
+        Err(_) => return false,
+      };
+      let entry = state.entry(key.clone()).or_insert((0, 0));
+      entry.0 = entry.0.saturating_add(1);
+      let secs = match entry.0 {
+        1 => 60,
+        2 => 120,
+        3 => 300,
+        _ => 600,
+      };
+      entry.1 = now_ms() + secs * 1000;
+      (entry.0, secs)
+    };
+    let _ = fail_count;
+    let retry_mins = (retry_secs + 59) / 60;
+    let text = format!("额度同步失败（{reason}），约{retry_mins}分钟后自动重试");
+    let changed = {
+      let mut locked = self.inner.lock().await;
+      let Some(target) = locked.store.accounts.iter_mut().find(|a| {
+        a.provider_id == key.provider_id
+          && a.uuid == key.uuid
+          && a.auth_state == AuthState::Authenticated
+      }) else {
+        return false;
+      };
+      if target.quota_text.as_deref() == Some(text.as_str()) {
+        false
+      } else {
+        target.quota_text = Some(text);
+        true
+      }
+    };
+    if changed && persist_and_emit {
+      let snap = self.get_snapshot().await;
+      self.emit_snapshot(app, &snap);
+    }
+    changed
+  }
+
   async fn refresh_account_quota_only_inner(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -264,6 +315,17 @@ impl SessionManager {
   ) -> bool {
     if !key.provider_id.is_muse() {
       return false;
+    }
+    // 失败退避期内不重试，避免高频刷新加重限流。
+    {
+      let now = now_ms();
+      if let Ok(state) = self.quota_retry_state.lock() {
+        if let Some((_, next_retry_ms)) = state.get(&key) {
+          if now < *next_retry_ms {
+            return false;
+          }
+        }
+      }
     }
     {
       let locked = self.inner.lock().await;
@@ -282,16 +344,42 @@ impl SessionManager {
     }
     .unwrap_or_default();
     if cookie_header.trim().is_empty() {
-      return false;
+      return self
+        .record_quota_sync_failure(app, &key, "登录失效", persist_and_emit)
+        .await;
     }
     let (qt, qp, qd) = match crate::protocol_muse::fetch_account_status(&cookie_header).await {
       crate::protocol_client::ProtocolOutcome::Ok(st) => {
         (st.quota_text, st.quota_percent, st.quota_detail)
       }
-      _ => return false,
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => {
+        return self
+          .record_quota_sync_failure(app, &key, "登录失效", persist_and_emit)
+          .await;
+      }
+      crate::protocol_client::ProtocolOutcome::FallbackWebView(msg) => {
+        let reason = if crate::protocol_client::is_rate_limit_error_message(&msg) {
+          "服务限流"
+        } else {
+          "网络异常"
+        };
+        return self
+          .record_quota_sync_failure(app, &key, reason, persist_and_emit)
+          .await;
+      }
+      crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => {
+        return self
+          .record_quota_sync_failure(app, &key, "网络异常", persist_and_emit)
+          .await;
+      }
     };
     if qt.is_none() && qp.is_none() && qd.is_none() {
-      return false;
+      return self
+        .record_quota_sync_failure(app, &key, "未获取到额度数据", persist_and_emit)
+        .await;
+    }
+    if let Ok(mut state) = self.quota_retry_state.lock() {
+      state.remove(&key);
     }
     let changed = {
       let mut locked = self.inner.lock().await;
@@ -343,7 +431,7 @@ impl SessionManager {
     let mut any_changed = false;
     for (idx, key) in keys.into_iter().enumerate() {
       if idx > 0 {
-        tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(2000 + (now_ms() % 3000))).await;
       }
       if let Ok(true) = tokio::time::timeout(
         std::time::Duration::from_secs(20),

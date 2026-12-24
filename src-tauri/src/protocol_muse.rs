@@ -2859,10 +2859,21 @@ async fn connect_muse_noise_with_refresh(
   cookie_header: &str,
   force_refresh_first: bool,
 ) -> ProtocolOutcome<MuseNoiseConn> {
-  let mut last_ws_err = None;
+  let mut last_ws_err: Option<String> = None;
   for attempt in 0..3 {
     if attempt > 0 {
-      tokio::time::sleep(Duration::from_millis(800)).await;
+      // 429/限流时快速重试只会加重限流：改长退避（30s 起指数增长）+ 抖动。
+      let rate_limited = last_ws_err
+        .as_deref()
+        .is_some_and(crate::protocol_client::is_rate_limit_error_message);
+      let delay = if rate_limited {
+        let base_secs = 30u64 << (attempt - 1).min(3);
+        let jitter_ms = (crate::storage::now_ms() % 5000) as u64;
+        Duration::from_secs(base_secs) + Duration::from_millis(jitter_ms)
+      } else {
+        Duration::from_millis(800)
+      };
+      tokio::time::sleep(delay).await;
     }
     let creds = match get_cached_or_fetch_creds(client, cookie_header, force_refresh_first || attempt > 0).await {
       ProtocolOutcome::Ok(c) => c,
@@ -3043,9 +3054,13 @@ async fn connect_muse_noise_with_refresh(
     });
   }
 
-  ProtocolOutcome::FallbackWebView(
-    last_ws_err.unwrap_or_else(|| "Muse Noise WS 连接失败".to_string()),
-  )
+  let err = last_ws_err.unwrap_or_else(|| "Muse Noise WS 连接失败".to_string());
+  if crate::protocol_client::is_rate_limit_error_message(&err) {
+    return ProtocolOutcome::FallbackWebView(format!(
+      "Muse 服务限流（HTTP 429），已退避重试仍未恢复，请等待 1-2 分钟后再发送。原始错误：{err}"
+    ));
+  }
+  ProtocolOutcome::FallbackWebView(err)
 }
 
 fn is_muse_idle_activity(code: &str) -> bool {
