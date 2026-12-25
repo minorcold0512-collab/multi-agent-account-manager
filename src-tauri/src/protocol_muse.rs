@@ -572,7 +572,12 @@ fn parse_muse_subscription_response(body: &str) -> Option<(Option<String>, Optio
 }
 
 fn extract_muse_sub_action_id_from_script(js: &str) -> Option<String> {
-  let needle = "fetchSubscriptionAction";
+  for needle in [
+    "fetchSubscriptionAction",
+    "getSubscriptionAction",
+    "fetchSubscription",
+    "SubscriptionAction",
+  ] {
   let mut search_from = 0usize;
   while let Some(rel) = js[search_from..].find(needle) {
     let pos = search_from + rel;
@@ -586,6 +591,7 @@ fn extract_muse_sub_action_id_from_script(js: &str) -> Option<String> {
       }
     }
     search_from = pos + needle.len();
+  }
   }
   None
 }
@@ -677,6 +683,39 @@ async fn post_muse_sub_action(
     .ok_or_else(|| format!("额度响应无订阅数据（{} 字节）", body.len()))
 }
 
+async fn fetch_quota_from_pages(
+  client: &reqwest::Client,
+  cookie_header: &str,
+) -> Option<(Option<String>, Option<u8>, QuotaDetail)> {
+  for page in ["/settings/subscription", "/settings", "/"] {
+    let Ok(resp) = client
+      .get(format!("{MUSE_ORIGIN}{page}"))
+      .headers(muse_headers(cookie_header))
+      .send()
+      .await
+    else {
+      continue;
+    };
+    if !resp.status().is_success() {
+      continue;
+    }
+    let Ok(body) = resp.text().await else {
+      continue;
+    };
+    if let Some(found) = parse_muse_subscription_response(&body) {
+      return Some(found);
+    }
+    // RSC payloads embed JSON with escaped quotes inside script strings.
+    let unescaped = body.replace("\\\"", "\"").replace("\\n", "\n");
+    if unescaped != body {
+      if let Some(found) = parse_muse_subscription_response(&unescaped) {
+        return Some(found);
+      }
+    }
+  }
+  None
+}
+
 pub async fn fetch_account_status(
   cookie_header: &str,
 ) -> ProtocolOutcome<MuseAccountStatus> {
@@ -718,6 +757,13 @@ pub async fn fetch_account_status(
     }
   }
 
+  let parsed = match parsed {
+    Ok(v) => Ok(v),
+    Err(e) => match fetch_quota_from_pages(&client, cookie_header).await {
+      Some(v) => Ok(v),
+      None => Err(e),
+    },
+  };
   let (quota_text, quota_percent, quota_detail, quota_error) = match parsed {
     Ok((qt, qp, qd)) => (qt, qp, Some(qd), None),
     Err(e) => (None, None, None, Some(e)),
