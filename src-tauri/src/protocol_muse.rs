@@ -204,6 +204,7 @@ pub struct MuseAccountStatus {
   pub quota_text: Option<String>,
   pub quota_percent: Option<u8>,
   pub quota_detail: Option<QuotaDetail>,
+  pub quota_error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -572,14 +573,19 @@ fn parse_muse_subscription_response(body: &str) -> Option<(Option<String>, Optio
 
 fn extract_muse_sub_action_id_from_script(js: &str) -> Option<String> {
   let needle = "fetchSubscriptionAction";
-  let pos = js.find(needle)?;
-  let window_start = pos.saturating_sub(220);
-  let slice = &js[window_start..pos];
-  let ref_idx = slice.rfind("createServerReference").unwrap_or(0);
-  for part in slice[ref_idx..].split('"').rev() {
-    if (32..=64).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_hexdigit()) {
-      return Some(part.to_string());
+  let mut search_from = 0usize;
+  while let Some(rel) = js[search_from..].find(needle) {
+    let pos = search_from + rel;
+    let window_start = pos.saturating_sub(600);
+    let slice = &js[window_start..pos];
+    if let Some(ref_idx) = slice.rfind("createServerReference") {
+      for part in slice[ref_idx..].split('"').rev() {
+        if (32..=64).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_hexdigit()) {
+          return Some(part.to_string());
+        }
+      }
     }
+    search_from = pos + needle.len();
   }
   None
 }
@@ -588,33 +594,37 @@ async fn discover_muse_sub_action_id(
   client: &reqwest::Client,
   cookie_header: &str,
 ) -> Option<String> {
-  let html = client
-    .get(format!("{MUSE_ORIGIN}/"))
-    .headers(muse_headers(cookie_header))
-    .send()
-    .await
-    .ok()?
-    .text()
-    .await
-    .ok()?;
-  let mut script_paths = Vec::new();
-  let mut rest = html.as_str();
-  while let Some(idx) = rest.find("/_next/static/") {
-    let sub = &rest[idx..];
-    if let Some(end) = sub.find(['"', '\'']) {
-      let path = &sub[..end];
-      if path.ends_with(".js") && !script_paths.contains(&path.to_string()) {
-        script_paths.push(path.to_string());
-        if script_paths.len() >= 12 {
-          break;
+  let mut script_paths: Vec<String> = Vec::new();
+  for page in ["/", "/settings", "/settings/subscription", "/subscription"] {
+    let Ok(resp) = client
+      .get(format!("{MUSE_ORIGIN}{page}"))
+      .headers(muse_headers(cookie_header))
+      .send()
+      .await
+    else {
+      continue;
+    };
+    let Ok(html) = resp.text().await else {
+      continue;
+    };
+    let mut rest = html.as_str();
+    while let Some(idx) = rest.find("/_next/static/") {
+      let sub = &rest[idx..];
+      if let Some(end) = sub.find(['"', '\'']) {
+        let path = &sub[..end];
+        if path.ends_with(".js") && !script_paths.contains(&path.to_string()) {
+          script_paths.push(path.to_string());
         }
+        rest = &sub[end..];
+      } else {
+        break;
       }
-      rest = &sub[end..];
-    } else {
+    }
+    if script_paths.len() >= 60 {
       break;
     }
   }
-  for path in script_paths {
+  for path in script_paths.iter().take(60) {
     if let Ok(resp) = client
       .get(format!("{MUSE_ORIGIN}{path}"))
       .headers(muse_headers(cookie_header))
@@ -635,7 +645,7 @@ async fn post_muse_sub_action(
   client: &reqwest::Client,
   cookie_header: &str,
   action_id: &str,
-) -> Option<(Option<String>, Option<u8>, QuotaDetail)> {
+) -> Result<(Option<String>, Option<u8>, QuotaDetail), String> {
   let mut h = muse_headers(cookie_header);
   h.insert(
     reqwest::header::ACCEPT,
@@ -654,12 +664,17 @@ async fn post_muse_sub_action(
     .body("[{\"includeAgreement\":true}]")
     .send()
     .await
-    .ok()?;
-  if !resp.status().is_success() {
-    return None;
+    .map_err(|e| format!("额度请求失败: {e}"))?;
+  let status = resp.status().as_u16();
+  let body = resp
+    .text()
+    .await
+    .map_err(|e| format!("额度响应读取失败: {e}"))?;
+  if !(200..300).contains(&status) {
+    return Err(format!("额度接口 HTTP {status}"));
   }
-  let body = resp.text().await.ok()?;
   parse_muse_subscription_response(&body)
+    .ok_or_else(|| format!("额度响应无订阅数据（{} 字节）", body.len()))
 }
 
 pub async fn fetch_account_status(
@@ -675,6 +690,7 @@ pub async fn fetch_account_status(
       quota_text: None,
       quota_percent: None,
       quota_detail: None,
+      quota_error: Some("初始化额度请求客户端失败".to_string()),
     });
   };
   let action_id = MUSE_SUB_ACTION_ID
@@ -685,25 +701,32 @@ pub async fn fetch_account_status(
     .unwrap_or_else(|| DEFAULT_MUSE_SUB_ACTION_ID.to_string());
 
   let mut parsed = post_muse_sub_action(&client, cookie_header, &action_id).await;
-  if parsed.is_none() {
-    if let Some(fresh_id) = discover_muse_sub_action_id(&client, cookie_header).await {
-      if fresh_id != action_id {
+  if parsed.is_err() {
+    match discover_muse_sub_action_id(&client, cookie_header).await {
+      Some(fresh_id) if fresh_id != action_id => {
         if let Ok(mut g) = MUSE_SUB_ACTION_ID.get_or_init(|| Mutex::new(None)).lock() {
           *g = Some(fresh_id.clone());
         }
         parsed = post_muse_sub_action(&client, cookie_header, &fresh_id).await;
       }
+      Some(_) => {}
+      None => {
+        if let Err(e) = &mut parsed {
+          *e = format!("{e}；且未在页面脚本中找到新的额度接口标识");
+        }
+      }
     }
   }
 
-  let (quota_text, quota_percent, quota_detail) = match parsed {
-    Some((qt, qp, qd)) => (qt, qp, Some(qd)),
-    None => (None, None, None),
+  let (quota_text, quota_percent, quota_detail, quota_error) = match parsed {
+    Ok((qt, qp, qd)) => (qt, qp, Some(qd), None),
+    Err(e) => (None, None, None, Some(e)),
   };
   ProtocolOutcome::Ok(MuseAccountStatus {
     quota_text,
     quota_percent,
     quota_detail,
+    quota_error,
   })
 }
 

@@ -348,9 +348,9 @@ impl SessionManager {
         .record_quota_sync_failure(app, &key, "登录失效", persist_and_emit)
         .await;
     }
-    let (qt, qp, qd) = match crate::protocol_muse::fetch_account_status(&cookie_header).await {
+    let (qt, qp, qd, qerr) = match crate::protocol_muse::fetch_account_status(&cookie_header).await {
       crate::protocol_client::ProtocolOutcome::Ok(st) => {
-        (st.quota_text, st.quota_percent, st.quota_detail)
+        (st.quota_text, st.quota_percent, st.quota_detail, st.quota_error)
       }
       crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => {
         return self
@@ -382,8 +382,9 @@ impl SessionManager {
       }
     };
     if qt.is_none() && qp.is_none() && qd.is_none() {
+      let reason = qerr.unwrap_or_else(|| "未获取到额度数据".to_string());
       return self
-        .record_quota_sync_failure(app, &key, "未获取到额度数据", persist_and_emit)
+        .record_quota_sync_failure(app, &key, &reason, persist_and_emit)
         .await;
     }
     if let Ok(mut state) = self.quota_retry_state.lock() {
