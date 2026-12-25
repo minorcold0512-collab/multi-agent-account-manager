@@ -556,6 +556,44 @@ fn find_muse_sub_in_value(val: &Value, depth: u8) -> Option<(Option<String>, Opt
   None
 }
 
+fn scan_number_after(body: &str, keys: &[&str]) -> Option<f64> {
+  for key in keys {
+    let mut from = 0usize;
+    while let Some(rel) = body[from..].find(key) {
+      let rest = &body[from + rel + key.len()..];
+      let rest = rest.trim_start_matches(['"', '\\', ':', ' ', '\t']);
+      let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+        .collect();
+      if let Ok(v) = num.parse::<f64>() {
+        if v.is_finite() {
+          return Some(v);
+        }
+      }
+      from += rel + key.len();
+    }
+  }
+  None
+}
+
+fn scan_string_after(body: &str, keys: &[&str]) -> Option<String> {
+  for key in keys {
+    if let Some(pos) = body.find(key) {
+      let rest = &body[pos + key.len()..];
+      let rest = rest.trim_start_matches(['"', '\\', ':', ' ', '\t']);
+      let val: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+      if !val.is_empty() {
+        return Some(val);
+      }
+    }
+  }
+  None
+}
+
 fn parse_muse_subscription_response(body: &str) -> Option<(Option<String>, Option<u8>, QuotaDetail)> {
   for line in body.lines() {
     let trimmed = line.trim();
@@ -568,7 +606,50 @@ fn parse_muse_subscription_response(body: &str) -> Option<(Option<String>, Optio
       }
     }
   }
-  None
+  // Last resort: field scan over RSC/HTML payloads where JSON is fragmented
+  // or escaped beyond line-wise parsing.
+  let pct = scan_number_after(body, &["percentUsed", "percent_used"]);
+  let q_status = scan_string_after(body, &["quotaStatus", "quota_status"]).unwrap_or_default();
+  let state = scan_string_after(body, &["\"state\"", "state"]).unwrap_or_default();
+  if pct.is_none() && q_status.is_empty() {
+    return None;
+  }
+  let used = if state == "UNLIMITED" {
+    None
+  } else if let Some(p) = pct {
+    Some(p.round().clamp(0.0, 100.0) as u8)
+  } else if q_status == "DEPLETED" {
+    Some(100)
+  } else {
+    None
+  };
+  let plan_value = if state == "UNLIMITED" {
+    "无限额度".to_string()
+  } else if let Some(up) = used {
+    format!("已使用 {up}%")
+  } else if q_status == "DEPLETED" {
+    "已用尽".to_string()
+  } else if q_status == "LOW" {
+    "额度偏低".to_string()
+  } else {
+    "额度充足".to_string()
+  };
+  let remaining = used.map(|up| 100u8.saturating_sub(up));
+  Some((
+    Some(plan_value.clone()),
+    remaining,
+    QuotaDetail {
+      plan_label: "订阅额度".to_string(),
+      plan_value,
+      plan_subtext: scan_number_after(body, &["resetsAt", "resets_at"])
+        .and_then(format_muse_reset_epoch),
+      plan_used_percent: used,
+      extra_label: None,
+      extra_value: None,
+      extra_subtext: None,
+      extra_used_percent: None,
+    },
+  ))
 }
 
 fn extract_muse_sub_action_id_from_script(js: &str) -> Option<String> {
@@ -688,9 +769,21 @@ async fn fetch_quota_from_pages(
   cookie_header: &str,
 ) -> Option<(Option<String>, Option<u8>, QuotaDetail)> {
   for page in ["/settings/subscription", "/settings", "/"] {
+   for rsc in [true, false] {
+    let mut headers = muse_headers(cookie_header);
+    if rsc {
+      headers.insert(
+        reqwest::header::HeaderName::from_static("rsc"),
+        reqwest::header::HeaderValue::from_static("1"),
+      );
+      headers.insert(
+        reqwest::header::ACCEPT,
+        reqwest::header::HeaderValue::from_static("text/x-component"),
+      );
+    }
     let Ok(resp) = client
       .get(format!("{MUSE_ORIGIN}{page}"))
-      .headers(muse_headers(cookie_header))
+      .headers(headers)
       .send()
       .await
     else {
@@ -712,6 +805,7 @@ async fn fetch_quota_from_pages(
         return Some(found);
       }
     }
+   }
   }
   None
 }
